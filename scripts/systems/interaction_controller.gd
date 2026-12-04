@@ -20,8 +20,6 @@ var entities: EntityDirector = null
 var ui_mgr: UIManager = null
 var audio: RoomsAudio = null
 
-var smart_reticle_target: Dictionary = {}
-
 
 func initialize(
 	p_game: Node3D,
@@ -57,14 +55,14 @@ func try_interact() -> bool:
 		player_ctrl.exit_locker(false, entities)
 		return true
 
-	var target := smart_reticle_target if not smart_reticle_target.is_empty() else find_smart_reticle_target()
-	if target.is_empty():
+	var target := find_smart_reticle_target()
+	if target.is_empty() or bool(target.get("disabled", false)):
 		return false
 	return execute_interact_target(target)
 
 
 func execute_interact_target(target: Dictionary) -> bool:
-	if target.is_empty():
+	if target.is_empty() or bool(target.get("disabled", false)):
 		return false
 	var kind := String(target["type"])
 	if kind == "door":
@@ -151,8 +149,8 @@ func try_tap_world_interact(screen_pos: Vector2, reticle_screen_pos: Vector2) ->
 					execute_interact_target(parsed)
 					return
 
-	if not smart_reticle_target.is_empty() and screen_pos.distance_to(reticle_screen_pos) <= 115.0:
-		execute_interact_target(smart_reticle_target)
+	if screen_pos.distance_to(reticle_screen_pos) <= 86.0:
+		execute_interact_target(find_smart_reticle_target())
 
 
 func _localize_hider_label(kind: String) -> String:
@@ -195,20 +193,22 @@ func collider_to_interact_dict(col: Object) -> Dictionary:
 		var r_idx := int(col.get_meta("room_index"))
 		var l_idx := int(col.get_meta("locker_index"))
 		var r_inst: RoomScene = room_mgr.room_by_idx.get(r_idx) as RoomScene
-		var lkind := "locker"
-		if r_inst != null and l_idx >= 0 and l_idx < r_inst.lockers.size():
-			if r_inst.lockers[l_idx].get("broken", false):
-				return {}
-			var ln: Node3D = r_inst.lockers[l_idx].get("node")
-			lkind = String(r_inst.lockers[l_idx].get("kind", "locker"))
-			if is_instance_valid(ln) and cam_pos.distance_to(ln.global_position) > LOCKER_INTERACT_DIST:
-				return {}
-		var lbl := RoomsI18n.t("prompt_occupied") if avatar_mgr.is_locker_occupied(r_idx, l_idx) else _localize_hider_label(lkind)
+		if r_inst == null or l_idx < 0 or l_idx >= r_inst.lockers.size():
+			return {}
+		var locker := r_inst.lockers[l_idx]
+		if locker.get("broken", false):
+			return {}
+		var ln := locker.get("node") as Node3D
+		var lkind := String(locker.get("kind", "locker"))
+		if not is_instance_valid(ln) or cam_pos.distance_to(_locker_anchor(ln, lkind)) > LOCKER_INTERACT_DIST:
+			return {}
+		var occupied := avatar_mgr.is_locker_occupied(r_idx, l_idx)
 		return {
 			"type": "locker",
 			"room_index": r_idx,
 			"locker_index": l_idx,
-			"label": lbl,
+			"label": RoomsI18n.t("prompt_occupied") if occupied else _localize_hider_label(lkind),
+			"disabled": occupied,
 		}
 	elif itype == "lever":
 		var r_idx := int(col.get_meta("room_index"))
@@ -220,7 +220,7 @@ func collider_to_interact_dict(col: Object) -> Dictionary:
 			if is_instance_valid(root_node) and cam_pos.distance_to(root_node.global_position) > LEVER_INTERACT_DIST:
 				return {}
 			if bool(ld.get("used", false)):
-				return {"type": "lever", "room_index": r_idx, "lever_index": l_idx, "label": RoomsI18n.t("prompt_lever_used")}
+				return {"type": "lever", "room_index": r_idx, "lever_index": l_idx, "label": RoomsI18n.t("prompt_lever_used"), "disabled": true}
 			return {"type": "lever", "room_index": r_idx, "lever_index": l_idx, "label": RoomsI18n.t("prompt_lever_pull")}
 	elif itype == "pickup":
 		var node3d := col as Node3D
@@ -253,8 +253,7 @@ func _target_anchor_world_pos(tgt: Dictionary) -> Vector3:
 			var ld: Dictionary = r.lockers[li]
 			var ln: Node3D = ld["node"]
 			var lk := String(ld.get("kind", "locker"))
-			var loc := Vector3(0.0, 0.56, 0.22) if lk == "under_desk" else Vector3(0.0, 1.16, 0.34)
-			return ln.global_transform * loc
+			return _locker_anchor(ln, lk)
 	elif kind == "door":
 		var r: RoomScene = room_mgr.room_by_idx.get(int(tgt["room_index"])) as RoomScene
 		if r != null and is_instance_valid(r.exit_anchor):
@@ -271,6 +270,11 @@ func _target_anchor_world_pos(tgt: Dictionary) -> Vector3:
 		if is_instance_valid(n):
 			return n.global_position
 	return cam.global_position - cam.global_transform.basis.z * 2.0
+
+
+func _locker_anchor(locker: Node3D, kind: String) -> Vector3:
+	var local := Vector3(0.0, 0.56, 0.22) if kind == "under_desk" else Vector3(0.0, 1.16, 0.34)
+	return locker.to_global(local)
 
 
 func find_smart_reticle_target() -> Dictionary:
@@ -301,20 +305,19 @@ func find_smart_reticle_target() -> Dictionary:
 			if not is_instance_valid(ln):
 				continue
 			var lk := String(ld.get("kind", "locker"))
-			var loc := Vector3(0.0, 0.56, 0.22) if lk == "under_desk" else Vector3(0.0, 1.16, 0.34)
-			var wp := ln.global_transform * loc
+			var wp := _locker_anchor(ln, lk)
 			if cam_pos.distance_to(wp) > LOCKER_INTERACT_DIST or cam.is_position_behind(wp):
 				continue
 			var ang := cam_fwd.angle_to((wp - cam_pos).normalized())
-			if ang < best_angle and _has_los_to_interact(space_state, cam_pos, wp):
+			if ang < best_angle and _has_los_to_interact(space_state, cam_pos, wp, ln):
 				best_angle = ang
 				var occupied := avatar_mgr.is_locker_occupied(r.index, li)
-				var raw_lbl := String(ld.get("label", ""))
 				best_tgt = {
 					"type": "locker",
 					"room_index": r.index,
 					"locker_index": li,
 					"label": RoomsI18n.t("prompt_occupied") if occupied else _localize_hider_label(lk),
+					"disabled": occupied,
 					"screen_pos": cam.unproject_position(wp),
 					"world_pos": wp,
 				}
@@ -322,7 +325,7 @@ func find_smart_reticle_target() -> Dictionary:
 			var dwp := r.exit_anchor.global_position + Vector3(0.0, 1.15, 0.0)
 			if cam_pos.distance_to(dwp) <= DOOR_INTERACT_DIST and not cam.is_position_behind(dwp):
 				var dang := cam_fwd.angle_to((dwp - cam_pos).normalized())
-				if dang < best_angle and _has_los_to_interact(space_state, cam_pos, dwp):
+				if dang < best_angle and _has_los_to_interact(space_state, cam_pos, dwp, r.exit_anchor):
 					best_angle = dang
 					best_tgt = {
 						"type": "door",
@@ -334,15 +337,12 @@ func find_smart_reticle_target() -> Dictionary:
 	return best_tgt
 
 
-func _has_los_to_interact(space_state: PhysicsDirectSpaceState3D, from_pos: Vector3, to_pos: Vector3) -> bool:
+func _has_los_to_interact(space_state: PhysicsDirectSpaceState3D, from_pos: Vector3, to_pos: Vector3, target_node: Node3D) -> bool:
 	if space_state == null:
 		return true
 	var q := PhysicsRayQueryParameters3D.create(from_pos, to_pos, 0xFFFFFFFF, [player_body.get_rid()])
 	var hit := space_state.intersect_ray(q)
 	if hit.is_empty():
 		return true
-	var col: Object = hit.get("collider")
-	if col != null and col.has_meta("interact_type"):
-		return true
-	var hp: Vector3 = hit.get("position", from_pos)
-	return hp.distance_to(to_pos) < 1.0
+	var blocker := hit.get("collider") as Node
+	return blocker != null and (blocker == target_node or target_node.is_ancestor_of(blocker))

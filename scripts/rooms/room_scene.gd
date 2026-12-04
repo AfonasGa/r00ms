@@ -198,6 +198,11 @@ func configure_room(
 
 	for li in range(lockers.size()):
 		var ld: Dictionary = lockers[li]
+		if bool(ld.get("mine_destroyed", false)):
+			var cabinet := ld.get("node") as Node3D
+			cabinet.show()
+			cabinet.process_mode = Node.PROCESS_MODE_INHERIT
+			ld.erase("mine_destroyed")
 		ld["broken"] = false
 		var dp: Node3D = ld.get("door_pivot") as Node3D
 		if is_instance_valid(dp):

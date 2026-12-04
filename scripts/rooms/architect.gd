@@ -7,7 +7,6 @@ var deaths_total := 0
 var best_room := 0
 var deaths_by_cause: Dictionary = {}
 
-const GLITCH_CHARS: Array[String] = ["#", "1", "0", "=", "≠", "%", "@"]
 
 static var _terminal_font: Font = null
 
@@ -37,34 +36,6 @@ func record_progress(room_num: int) -> void:
 
 static func get_entity_art_bbcode(_cause: String) -> String:
 	return ""
-
-
-static func generate_glitch_frame(old_text: String, new_text: String, step: int, total_steps: int = 12) -> String:
-	if step <= 0:
-		return old_text
-	if step >= total_steps - 1:
-		return new_text
-	var progress := float(step) / float(maxi(total_steps - 1, 1))
-	var base := old_text
-	if base.is_empty():
-		base = "hello"
-	while base.length() < new_text.length() + 4:
-		base += "#10"
-
-	var cur_len := int(lerpf(float(base.length()), float(new_text.length()), progress))
-	cur_len = maxi(1, cur_len)
-	var noise_pool := GLITCH_CHARS
-	var frame_chars: Array[String] = []
-	for i in range(cur_len):
-		if i < new_text.length() and randf() < pow(progress, 1.3):
-			frame_chars.append(new_text.substr(i, 1))
-		elif randf() < 0.45:
-			frame_chars.append(noise_pool[randi() % noise_pool.size()])
-		elif i < base.length():
-			frame_chars.append(base.substr(i, 1))
-		else:
-			frame_chars.append(["1", "0", "#"][randi() % 3])
-	return "".join(frame_chars)
 
 
 func build_death_sequence(cause: String, room_num: int, username: String = "Player", _ctx: Dictionary = {}) -> Dictionary:
@@ -156,41 +127,26 @@ func build_death_sequence(cause: String, room_num: int, username: String = "Play
 					"Stay focused.",
 				]
 
-	elif cause == "A-075":
+	elif cause in ["Минка", "Minka"]:
 		if is_ru:
-			summary = "A-075 (Затвор) убивает ослепляющей вспышкой! Выключи фонарик [ПКМ] (или зажми [ПКМ] с Трясосветом, чтобы прикрыть его рукой) и отвернись!"
-			if cause_count == 1:
-				lines = [
-					"Здравствуй, %s." % u_name,
-					"Тебя ослепил Затвор (A-075).",
-					"Когда слышишь писк заряда вспышки и щелчки объектива — он рядом.",
-					"Выключи обычный фонарик [ПКМ] и ОТВЕРНИСЬ от его объектива!",
-					"В руках Трясосвет [2]? ЗАЖМИ [ПКМ], чтобы прикрыть линзу второй рукой.",
-					"Если он заметит свет или твой взгляд — его вспышка смертельна.",
-				]
-			else:
-				lines = [
-					"Снова попал в кадр, %s?" % u_name,
-					"Это уже %d-я смерть от A-075." % cause_count,
-					"Никакого света, никакого взгляда — либо зажми [ПКМ] с Трясосветом.",
-				]
+			summary = "Слышишь тиканье из шкафа? Выбери другое укрытие."
+			lines = ["Из шкафа тихо тикало. В следующий раз прислушайся, прежде чем залезать.", "Если взрывом сбило с ног, нажми, когда точка войдёт в зелёный сектор."]
 		else:
-			summary = "A-075 (Shutter) kills with a blinding flash! Turn OFF flashlight [RMB] (or HOLD [RMB] with Shakerlight to cover the lens) and look away!"
-			if cause_count == 1:
-				lines = [
-					"Greetings, %s." % u_name,
-					"You were blinded by Shutter (A-075).",
-					"Listen for the rising flash-capacitor whine and shutter clicks.",
-					"Turn OFF your flashlight [RMB] and LOOK AWAY from its aperture!",
-					"Holding Shakerlight [2]? HOLD [RMB] to cover the lens with your other hand.",
-					"If it catches your light or gaze, its flash is lethal.",
-				]
-			else:
-				lines = [
-					"Caught in the flash again, %s?" % u_name,
-					"That is %d times from A-075 now." % cause_count,
-					"No light, no eye contact — or hold [RMB] to cover your Shakerlight.",
-				]
+			summary = "If you hear ticking in a locker, find another place to hide."
+			lines = ["There was a ticking sound in the locker. Listen before you get in.", "If a blast knocks you down, press when the dot reaches the green section."]
+
+	elif cause == "A-075":
+		var gummy := bool(_ctx.get("using_gummy", false))
+		if is_ru:
+			summary = "Замри, прикрой линзу трясосвета и отвернись." if gummy else "Замри, погаси фонарь и отвернись."
+			lines.append("Услышишь, как взводится Затвор, остановись. Когда объектив откроется, он заметит шаги.")
+			lines.append("Повернуть голову можно. Отведи взгляд от объектива.")
+			lines.append("На трясосвете прикрой линзу рукой, пока щелчки не стихнут." if gummy else "Даже за спиной он видит свет фонаря. Держи фонарь выключенным до тишины.")
+		else:
+			summary = "Stand still, cover the shakerlight, and look away." if gummy else "Stand still, switch off your flashlight, and look away."
+			lines.append("When you hear the Shutter winding, stop. Once the lens opens, it will catch you moving.")
+			lines.append("You can still turn your head. Look away from the lens.")
+			lines.append("Keep your hand over the shakerlight until the clicking stops." if gummy else "It can see your beam even when your back is turned. Keep the light off until it goes quiet.")
 
 	elif cause == "A-085":
 		if is_ru:

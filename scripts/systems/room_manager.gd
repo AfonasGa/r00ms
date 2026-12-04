@@ -1,6 +1,8 @@
 class_name RoomManager
 extends Node
 
+signal door_hit_stop(position: Vector3)
+
 ## Loads, instantiates, pools, culls, and manages all RoomScene (.tscn) rooms.
 ## Eliminates procedural room construction in code and prevents GC frame hitches via per-type pooling.
 
@@ -262,13 +264,16 @@ func process_doors(delta: float) -> void:
 			continue
 		var is_slam := bool(d.get("slam", false))
 		var dur := 0.34 if is_slam else 0.42
-		var p: float = minf(float(d["progress"]) + delta / dur, 1.0)
+		var previous := float(d["progress"])
+		var p := minf(previous + delta / dur, 1.0)
 		d["progress"] = p
 		var pivot := pivot_raw as Node3D
 		var target_ang: float = -PI * 0.88 if is_slam else -PI * 0.56
 		var curve := 1.0 - pow(1.0 - p, 3.0)
 		var bounce := sin(maxf(p - 0.55, 0.0) / 0.45 * PI * 2.0) * (0.09 if is_slam else 0.035) * (1.0 - p)
 		pivot.rotation.y = target_ang * (curve + bounce)
+		if is_slam and previous < 0.62 and p >= 0.62:
+			door_hit_stop.emit(pivot.global_position + Vector3.UP)
 		if p >= 1.0:
 			pivot.rotation.y = target_ang
 			opening_doors.remove_at(i)

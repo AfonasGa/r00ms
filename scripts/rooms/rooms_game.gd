@@ -7,6 +7,11 @@ extends Node3D
 
 enum State { PLAYING, PAUSED, DEAD, VICTORY, SPECTATING, MENU }
 
+const LockerMine := preload("res://scripts/systems/locker_mine.gd")
+const MineSurvival := preload("res://scripts/systems/mine_survival.gd")
+const MINE_FIRST_ROOM := 18
+const MINE_ROOM_GAP := 12
+
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var rooms_container: Node3D = $RoomsContainer
 @onready var player_body: CharacterBody3D = $PlayerBody
@@ -37,6 +42,14 @@ var run_time := 0.0
 var victory_reached := false
 var checkpoint_room := 0
 var haste_timer := 60.0
+var _mine_prompt: MineSurvival
+var _mine_fall: RigidBody3D
+var _mine_pending_stages := 0
+var _mine_air_time := 0.0
+var _mine_landing_time := 0.0
+var _locker_mine: LockerMine
+var _locker_mine_forced := false
+var _next_mine_room := MINE_FIRST_ROOM
 
 var active_modifiers: Dictionary = {
 	"admin_panel": false,
@@ -57,7 +70,6 @@ var _arch_lines: Array[String] = []
 var _arch_line_idx := 0
 var _arch_glitch_step := -1
 var _arch_glitch_timer := 0.0
-var _arch_prev_text := "hello"
 var _arch_auto_advance_timer := 0.0
 var _spectate_key := ""
 var _spectate_yaw := 0.0
@@ -81,12 +93,16 @@ func _ready() -> void:
 	settings_mgr.setup_environment(world_env, flashlight)
 
 	room_mgr.initialize(rooms_container, assets)
+	room_mgr.door_hit_stop.connect(audio.play_door_impact)
 	player_ctrl.initialize(self, player_body, player_col, cam, flashlight, audio, assets, settings_mgr, admin_ctrl, room_mgr, avatar_mgr, net)
 	avatar_mgr.initialize(self, assets, room_mgr, player_ctrl.vm_bulb_on_mat, player_ctrl.vm_gummy_on_mat)
 	entity_dir.initialize(self, self, cam, player_body, player_ctrl, room_mgr, avatar_mgr, ui_mgr, audio, net, settings_mgr, rng)
 	interact_ctrl.initialize(self, cam, player_body, interact_ray, player_ctrl, room_mgr, avatar_mgr, entity_dir, ui_mgr, audio)
 	ui_mgr.initialize(self, ui_layer, settings_mgr, admin_ctrl, room_mgr, player_ctrl, interact_ctrl, entity_dir, avatar_mgr, audio, net)
 
+	_mine_prompt = MineSurvival.new()
+	ui_layer.add_child(_mine_prompt)
+	_mine_prompt.resolved.connect(_resolve_mine_survival)
 	_connect_net_signals()
 	ui_mgr.sync_settings_ui()
 	settings_mgr.apply_render_quality(settings_mgr.render_quality, world_env, flashlight, cam, false)
@@ -138,6 +154,9 @@ func _connect_net_signals() -> void:
 
 
 func reset_run(forced_seed: int = -1, start_room: int = -1) -> void:
+	_clear_mine_survival()
+	_clear_locker_mine()
+	_next_mine_room = MINE_FIRST_ROOM
 	admin_ctrl.reset_all(player_col, false)
 	if net != null and net.is_online() and not net.is_host and not bool(active_modifiers.get("admin_panel", false)):
 		admin_ctrl.revoke_host_grant()
@@ -203,7 +222,10 @@ func reset_run(forced_seed: int = -1, start_room: int = -1) -> void:
 
 func set_state(new_state: int) -> void:
 	state = new_state as State
-	var hud_on := (state == State.PLAYING or state == State.PAUSED or state == State.VICTORY)
+	if state in [State.MENU, State.DEAD, State.SPECTATING, State.VICTORY]:
+		_clear_mine_survival()
+		_clear_locker_mine()
+	var hud_on := state == State.PLAYING
 	var hg := ui_mgr.get_node_ref("hud_group")
 	if hg != null:
 		hg.visible = hud_on
@@ -279,7 +301,8 @@ func set_state(new_state: int) -> void:
 			ui_mgr.open_settings_panel(false)
 			ui_mgr.open_admin_panel(false)
 			ui_mgr.update_pause_modifiers_ui()
-			title.visible = false
+			title.text = RoomsI18n.t("pause_room", [room_mgr.current_room_idx])
+			title.visible = true
 			desc.visible = false
 		elif state == State.VICTORY:
 			ui_mgr.open_settings_panel(false)
@@ -292,8 +315,19 @@ func set_state(new_state: int) -> void:
 
 
 func exit_to_main_menu() -> void:
+	if net.is_online():
+		net.disconnect_session()
 	reset_run(-1, settings_mgr.selected_start_room)
 	set_state(State.MENU)
+
+
+func can_restart_run() -> bool:
+	return not net.is_online() or net.is_host
+
+
+func restart_from_checkpoint() -> void:
+	if can_restart_run() and state in [State.DEAD, State.SPECTATING]:
+		reset_run(-1, checkpoint_room)
 
 
 func set_selected_checkpoint(room_num: int) -> void:
@@ -361,6 +395,10 @@ func menu_start_multiplayer() -> void:
 
 
 func menu_begin_game(is_multi: bool = false, mode: String = "") -> void:
+	if not is_multi and net.is_online():
+		net.disconnect_session()
+		reset_run(-1, settings_mgr.selected_start_room)
+		return
 	if not bool(active_modifiers.get("admin_panel", false)):
 		admin_ctrl.reset_all(player_col)
 		ui_mgr.update_admin_buttons_ui()
@@ -397,8 +435,9 @@ func open_room_door(r_idx: int, slam: bool = false, from_remote: bool = false) -
 
 	var is_slam := slam
 	if not from_remote and not is_slam:
-		var hspd := Vector2(player_body.velocity.x, player_body.velocity.z).length()
-		is_slam = player_ctrl.is_sprinting or hspd > 4.4
+		var approach := r.exit_pos - player_body.global_position
+		approach.y = 0.0
+		is_slam = player_body.velocity.dot(approach.normalized()) > 4.4
 	r.door_opened = true
 	r.disable_door_collision()
 	room_mgr.opening_doors.append({"pivot": r.door_pivot, "progress": 0.0, "slam": is_slam})
@@ -407,8 +446,7 @@ func open_room_door(r_idx: int, slam: bool = false, from_remote: bool = false) -
 		player_ctrl.door_hand_slam = is_slam
 		if is_slam:
 			player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, 0.016)
-		player_ctrl.begin_door_teleport(r)
-	audio.play_door_open()
+	audio.play_room_door(r.exit_pos + Vector3.UP, is_slam)
 	if not from_remote and net.is_online():
 		net.broadcast_door_opened(r_idx, is_slam)
 	advance_door_progress(r_idx, not from_remote)
@@ -443,6 +481,216 @@ func advance_door_progress(r_idx: int, allow_spawn: bool) -> void:
 
 		if allow_spawn:
 			entity_dir.maybe_spawn_door_entities(opened_num)
+		_arm_locker_mine(opened_num)
+
+
+func _arm_locker_mine(room_index: int) -> void:
+	if not entity_dir.is_authority() or mine_survival_active() or (is_instance_valid(_locker_mine) and _locker_mine.exploded):
+		return
+	if _locker_mine_forced and is_instance_valid(_locker_mine) and room_mgr.room_by_idx.has(_locker_mine.room_index):
+		return
+	_clear_locker_mine()
+	if room_index < _next_mine_room:
+		return
+	var room := room_mgr.room_by_idx.get(room_index) as RoomScene
+	if room == null:
+		return
+	for index in range(room.lockers.size()):
+		if _can_arm_locker_mine(room, index):
+			_start_locker_mine(room, index)
+			_next_mine_room = room_index + MINE_ROOM_GAP
+			return
+
+
+func place_mine_in_nearest_locker() -> bool:
+	if not can_use_admin() or not entity_dir.is_authority() or mine_survival_active():
+		return false
+	var nearest_room: RoomScene
+	var nearest_index := -1
+	var nearest_distance := INF
+	for room in room_mgr.rooms:
+		for index in range(room.lockers.size()):
+			if not _can_arm_locker_mine(room, index):
+				continue
+			var anchor := room.lockers[index]["node"] as Node3D
+			var distance := player_body.global_position.distance_squared_to(anchor.global_position)
+			if distance < nearest_distance:
+				nearest_room = room
+				nearest_index = index
+				nearest_distance = distance
+	if nearest_room == null:
+		return false
+	_clear_locker_mine()
+	_start_locker_mine(nearest_room, nearest_index)
+	_locker_mine_forced = true
+	return true
+
+
+func _can_arm_locker_mine(room: RoomScene, index: int) -> bool:
+	var locker := room.lockers[index]
+	if locker.get("kind") != "locker" or bool(locker.get("broken", false)):
+		return false
+	if player_ctrl.is_hiding and player_ctrl.hiding_room_idx == room.index and player_ctrl.hiding_locker_idx == index:
+		return false
+	return is_instance_valid(locker.get("door_pivot")) and is_instance_valid(locker.get("node")) and not avatar_mgr.is_locker_occupied(room.index, index)
+
+
+func _start_locker_mine(room: RoomScene, index: int) -> void:
+	var locker := room.lockers[index]
+	var anchor := locker["node"] as Node3D
+	_locker_mine = LockerMine.new()
+	room.add_child(_locker_mine)
+	_locker_mine.global_transform = anchor.global_transform
+	room.register_dynamic_node(_locker_mine)
+	_locker_mine.arm(room, index, locker["door_pivot"] as Node3D)
+	if entity_dir.is_authority() and net.is_online():
+		net.broadcast_entity_event({"k": "mine_arm", "r": room.index, "l": index}, true)
+
+
+func _player_in_mine() -> bool:
+	return is_instance_valid(_locker_mine) and player_ctrl.is_hiding and player_ctrl.hiding_room_idx == _locker_mine.room_index and player_ctrl.hiding_locker_idx == _locker_mine.locker_index
+
+
+func _tick_mine(delta: float) -> void:
+	if not is_instance_valid(_locker_mine) or _locker_mine.is_queued_for_deletion():
+		return
+	if _locker_mine.exploded:
+		var knock := _locker_mine.update_fragments(delta, player_body, state == State.PLAYING and not mine_survival_active())
+		if not knock.is_zero_approx():
+			_start_mine_survival(30, 1, knock)
+	elif entity_dir.is_authority():
+		var has_player := _player_in_mine() or avatar_mgr.is_locker_occupied(_locker_mine.room_index, _locker_mine.locker_index)
+		if _locker_mine.update_fuse(delta, has_player):
+			_explode_mine(_locker_mine.room_index, _locker_mine.locker_index)
+			if net.is_online():
+				net.broadcast_entity_event({"k": "mine_blast", "r": _locker_mine.room_index, "l": _locker_mine.locker_index}, true)
+
+
+func _explode_mine(room_index: int, index: int) -> void:
+	var room := room_mgr.room_by_idx.get(room_index) as RoomScene
+	if room == null or index < 0 or index >= room.lockers.size():
+		return
+	var locker := room.lockers[index]
+	if locker.get("kind") != "locker" or bool(locker.get("mine_destroyed", false)):
+		return
+	var has_matching_mine := is_instance_valid(_locker_mine) and _locker_mine.room_index == room_index and _locker_mine.locker_index == index
+	if not has_matching_mine:
+		_clear_locker_mine()
+		_start_locker_mine(room, index)
+	var inside := _player_in_mine()
+	var cabinet := locker["node"] as Node3D
+	var outward := cabinet.global_basis.z.normalized()
+	locker["broken"] = true
+	locker["mine_destroyed"] = true
+	cabinet.hide()
+	cabinet.process_mode = Node.PROCESS_MODE_DISABLED
+	var lit := room_mgr.power_out and room.is_dark_room
+	room.is_dark_room = not lit
+	room.set_lights_active(lit, assets)
+	_locker_mine.explode(inside)
+	if inside and (state == State.PLAYING or (state == State.PAUSED and net.is_online())):
+		if state == State.PAUSED:
+			set_state(State.PLAYING)
+		_start_mine_survival(95, 3, outward * 5.3 + Vector3.UP * 1.8)
+
+
+func mine_survival_active() -> bool:
+	return is_instance_valid(_mine_fall)
+
+
+func _start_mine_survival(amount: int, stages: int, launch: Vector3) -> void:
+	if mine_survival_active() or (admin_ctrl.god_mode and can_use_admin()):
+		if player_ctrl.is_hiding and amount == 95:
+			player_ctrl.force_eject_from_locker_breach(launch, ui_mgr, entity_dir)
+		return
+	if player_ctrl.is_hiding:
+		player_ctrl.force_eject_from_locker_breach(launch, ui_mgr, entity_dir)
+	player_ctrl.breach_knockback_t = 0.0
+	player_body.velocity = Vector3.ZERO
+	player_ctrl.is_sprinting = false
+	_reset_touch_state()
+	if ui_mgr.chat_open:
+		ui_mgr.chat_toggle(false)
+	hp = maxi(0, hp - amount)
+	audio.low_hp_mode = hp <= 25
+	_mine_fall = RigidBody3D.new()
+	_mine_fall.collision_layer = 0
+	_mine_fall.collision_mask = 1
+	_mine_fall.angular_damp = 2.9
+	_mine_fall.linear_damp = 1.3
+	_mine_fall.continuous_cd = true
+	var shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.height = 1.23
+	capsule.radius = 0.25
+	shape.shape = capsule
+	_mine_fall.add_child(shape)
+	add_child(_mine_fall)
+	_mine_fall.global_position = player_body.global_position + Vector3.UP * 0.74
+	_mine_fall.rotation.y = player_body.rotation.y
+	_mine_fall.linear_velocity = launch
+	_mine_fall.angular_velocity = player_body.global_basis.z * 6.0 + player_body.global_basis.x * 2.0
+	player_col.disabled = true
+	player_ctrl.vm_holder.hide()
+	_mine_pending_stages = stages
+	_mine_air_time = 0.0
+	_mine_landing_time = 0.0
+
+
+func _update_mine_fall(delta: float) -> void:
+	player_body.global_position = _mine_fall.global_position - Vector3.UP * 0.3
+	if _mine_pending_stages == 0:
+		return
+	_mine_air_time += delta
+	if _mine_air_time < 0.30:
+		return
+	var center := _mine_fall.global_position
+	var capsule := _mine_fall.get_child(0).shape as CapsuleShape3D
+	var half_height := capsule.radius + (capsule.height * 0.5 - capsule.radius) * absf(_mine_fall.global_basis.y.y)
+	var down := PhysicsRayQueryParameters3D.create(center, center - Vector3.UP * (half_height + 0.13), 1, [player_body.get_rid()])
+	var grounded := not get_world_3d().direct_space_state.intersect_ray(down).is_empty()
+	if grounded and absf(_mine_fall.linear_velocity.y) < 1.4:
+		_mine_landing_time += delta
+	else:
+		_mine_landing_time = 0.0
+	if _mine_landing_time >= 0.14:
+		_mine_prompt.start(_mine_pending_stages, settings_mgr.mobile_controls_enabled)
+		_mine_pending_stages = 0
+
+
+func _clear_mine_survival() -> void:
+	if not mine_survival_active():
+		return
+	player_body.global_position = _mine_fall.global_position
+	var down := PhysicsRayQueryParameters3D.create(player_body.global_position + Vector3.UP * 0.12, player_body.global_position - Vector3.UP * 1.55, 1, [player_body.get_rid()])
+	var ground := get_world_3d().direct_space_state.intersect_ray(down)
+	if not ground.is_empty():
+		player_body.global_position = (ground["position"] as Vector3) + Vector3.UP * 0.04
+	_mine_fall.queue_free()
+	_mine_fall = null
+	_mine_pending_stages = 0
+	player_col.disabled = false
+	player_ctrl.vm_holder.show()
+	player_ctrl.cam_roll = 0.0
+	player_ctrl.apply_camera_rotation()
+	_mine_prompt.stop()
+
+
+func _resolve_mine_survival(survived: bool) -> void:
+	_clear_mine_survival()
+	if survived:
+		hp = maxi(1, hp)
+	else:
+		hp = 0
+		audio.low_hp_mode = false
+		trigger_death(RoomsI18n.t("mine_name"))
+
+
+func _clear_locker_mine() -> void:
+	if is_instance_valid(_locker_mine):
+		_locker_mine.close()
+	_locker_mine = null
+	_locker_mine_forced = false
 
 
 func add_haste_lever_time() -> float:
@@ -617,6 +865,9 @@ func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {})
 		ui_mgr.show_toast(RoomsI18n.t("toast_god_death", [cause]), 2.5)
 		return
 	_death_cause = cause
+	_clear_mine_survival()
+	if not net.is_online():
+		_clear_locker_mine()
 	audio.play_death_sound()
 	if cause != "A-120" and cause != "A-60" and cause != "A-60'" and cause != "A-075":
 		audio.play_jumpscare()
@@ -660,6 +911,7 @@ func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {})
 		"room_lockers_count": cur_room.lockers.size() if cur_room != null else 0,
 		"battery": player_ctrl.std_battery if player_ctrl.active_tool == 0 else player_ctrl.gummy_battery,
 		"has_gummy": player_ctrl.has_gummy,
+		"using_gummy": player_ctrl.active_tool == 1,
 	}
 	for k in extra_ctx.keys():
 		ctx[k] = extra_ctx[k]
@@ -675,7 +927,6 @@ func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {})
 	_arch_line_idx = 0
 	_arch_glitch_step = 0
 	_arch_glitch_timer = 0.0
-	_arch_prev_text = "hello"
 	_arch_auto_advance_timer = 0.0
 
 	var stats_lbl := ui_mgr.get_node_ref("arch_stats_lbl") as Label
@@ -696,7 +947,10 @@ func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {})
 	(ui_mgr.get_node_ref("arch_page") as Label).text = RoomsI18n.t("arch_line", [1, maxi(_arch_lines.size(), 1)])
 	(ui_mgr.get_node_ref("arch_page") as Control).visible = true
 	ui_mgr.get_node_ref("arch_window_big").visible = false
-	ui_mgr.get_node_ref("arch_restart_hint").visible = false
+	var retry := ui_mgr.get_node_ref("arch_restart_hint") as Button
+	retry.text = RoomsI18n.t("arch_restart", [checkpoint_room])
+	retry.visible = can_restart_run()
+	ui_mgr.get_node_ref("btn_arch_next").visible = true
 	var arch_ov := ui_mgr.get_node_ref("architect_overlay")
 	arch_ov.visible = false
 	arch_ov.modulate.a = 0.0
@@ -724,7 +978,6 @@ func advance_architect_dialogue() -> void:
 		var sp := ui_mgr.get_node_ref("arch_speech") as Label
 		sp.text = cur_line
 		sp.add_theme_color_override("font_color", Color.WHITE)
-		_arch_prev_text = cur_line
 		_arch_auto_advance_timer = 0.0
 		return
 	if _arch_line_idx + 1 < _arch_lines.size():
@@ -735,7 +988,7 @@ func advance_architect_dialogue() -> void:
 		(ui_mgr.get_node_ref("arch_page") as Label).text = RoomsI18n.t("arch_line", [_arch_line_idx + 1, _arch_lines.size()])
 	else:
 		_death_phase = 3
-		for k in ["arch_speech", "arch_ascii", "arch_page", "arch_meta"]:
+		for k in ["arch_speech", "arch_ascii", "arch_page", "arch_meta", "btn_arch_next"]:
 			ui_mgr.get_node_ref(k).visible = false
 		var big := ui_mgr.get_node_ref("arch_window_big")
 		big.visible = true
@@ -745,7 +998,7 @@ func advance_architect_dialogue() -> void:
 		var tw := create_tween().set_parallel(true)
 		tw.tween_property(big, "modulate:a", 1.0, 0.25)
 		tw.tween_property(big, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		ui_mgr.get_node_ref("arch_restart_hint").visible = true
+		ui_mgr.get_node_ref("arch_restart_hint").visible = can_restart_run()
 		ui_mgr.get_node_ref("btn_stat_spectate").visible = (net.is_online() and not avatar_mgr.remote_players.is_empty())
 		var btn_srev := ui_mgr.get_node_ref("btn_stat_revive") as Button
 		if btn_srev != null:
@@ -871,6 +1124,17 @@ func _on_remote_entity_event(msg: Dictionary) -> void:
 	if kind == "a120_end" and bool(msg.get("from_client", false)) and net.is_host:
 		entity_dir.handle_remote_event(msg, state == State.PLAYING, state == State.DEAD)
 		return
+	if kind in ["mine_arm", "mine_blast"]:
+		if from_host:
+			var room_index := int(msg.get("r", -1))
+			var locker_index := int(msg.get("l", -1))
+			var room := room_mgr.room_by_idx.get(room_index) as RoomScene
+			if kind == "mine_blast":
+				_explode_mine(room_index, locker_index)
+			elif room != null and locker_index >= 0 and locker_index < room.lockers.size() and _can_arm_locker_mine(room, locker_index):
+				_clear_locker_mine()
+				_start_locker_mine(room, locker_index)
+		return
 	if kind == "start_game":
 		if not from_host:
 			return
@@ -945,6 +1209,8 @@ func _on_remote_entity_event(msg: Dictionary) -> void:
 func _physics_process(delta: float) -> void:
 	if player_ctrl == null or entity_dir == null or room_mgr == null:
 		return
+	if state == State.PLAYING or (net.is_online() and state in [State.PAUSED, State.DEAD, State.SPECTATING]):
+		_tick_mine(delta)
 	if state == State.SPECTATING:
 		entity_dir.process_entities(delta, false, false)
 		entity_dir.process_a075(delta, false, false, active_modifiers)
@@ -1000,7 +1266,12 @@ func _physics_process(delta: float) -> void:
 	entity_dir.process_a075(delta, true, false, active_modifiers)
 	entity_dir.process_a085(delta, true, false, active_modifiers)
 	entity_dir.process_a160(delta, true, false, active_modifiers)
-	player_ctrl.process_movement(delta, active_modifiers, ui_mgr.chat_open, entity_dir, rng)
+	if state != State.PLAYING:
+		return
+	if mine_survival_active():
+		_update_mine_fall(delta)
+	else:
+		player_ctrl.process_movement(delta, active_modifiers, ui_mgr.chat_open, entity_dir, rng)
 	entity_dir.process_a90(delta, active_modifiers)
 	ui_mgr.update_playing_hud(delta, hp, haste_timer, active_modifiers)
 
@@ -1022,6 +1293,14 @@ func _process(delta: float) -> void:
 		_process_spectating(delta)
 		return
 	if state != State.PLAYING:
+		return
+	if mine_survival_active():
+		cam.global_position = _mine_fall.global_position + Vector3.UP * 0.22
+		var basis := _mine_fall.global_basis.orthonormalized()
+		basis = Basis(Quaternion(basis).slerp(Quaternion(Basis(Vector3.UP, player_ctrl.yaw)), 0.37))
+		cam.global_basis = basis
+		return
+	if entity_dir.a075_phase == 3:
 		return
 	var a075_threat := entity_dir.a075_active and (entity_dir.a075_phase == 1 or entity_dir.a075_phase == 2)
 	player_ctrl.process_camera_and_viewmodel(delta, ui_mgr.get_node_ref("locker_mask") as ColorRect, a075_threat)
@@ -1070,8 +1349,7 @@ func _process_architect_death(delta: float) -> void:
 			player_ctrl.process_a075_blind_death_pose(delta, p0)
 			if a_rect != null and a_mat != null:
 				a_rect.visible = true
-				var strobe := 1.0 if (int(_death_phase_t * 18.0) % 2 == 0 or p0 > 0.35) else 0.78
-				a_mat.set_shader_parameter("flash_amt", lerpf(1.0, 0.65, p0) * strobe)
+				a_mat.set_shader_parameter("flash_amt", lerpf(0.82, 0.32, p0))
 				a_mat.set_shader_parameter("blind_burn", lerpf(0.05, 0.52, ease(p0, 0.7)))
 			if p0 >= 1.0:
 				_death_phase = 1
@@ -1082,7 +1360,7 @@ func _process_architect_death(delta: float) -> void:
 			player_ctrl.process_a075_blind_death_pose(delta, 1.0)
 			if a_rect != null and a_mat != null:
 				a_rect.visible = true
-				a_mat.set_shader_parameter("flash_amt", lerpf(0.65, 0.0, p1))
+				a_mat.set_shader_parameter("flash_amt", lerpf(0.32, 0.0, p1))
 				a_mat.set_shader_parameter("blind_burn", lerpf(0.52, 1.0, ease(p1, 0.85)))
 			if p1 >= 1.0:
 				_death_phase = 2
@@ -1141,13 +1419,12 @@ func _process_architect_death(delta: float) -> void:
 			_arch_glitch_step += 1
 			var sp_lbl := ui_mgr.get_node_ref("arch_speech") as Label
 			if _arch_glitch_step < 12:
-				sp_lbl.text = RoomsArchitect.generate_glitch_frame(_arch_prev_text, cur_line, _arch_glitch_step, 12)
+				sp_lbl.text = cur_line.left(ceili(cur_line.length() * _arch_glitch_step / 12.0))
 				audio.play_architect_blip(rng.randf_range(0.92, 1.10))
 			else:
 				sp_lbl.text = cur_line
 				sp_lbl.modulate.a = 0.72
 				create_tween().tween_property(sp_lbl, "modulate:a", 1.0, 0.22)
-				_arch_prev_text = cur_line
 				_arch_auto_advance_timer = 0.0
 	elif _arch_glitch_step >= 12:
 		_arch_auto_advance_timer += delta
@@ -1246,6 +1523,11 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and not (event as InputEventKey).pressed and not (event as InputEventKey).echo:
 		if (event as InputEventKey).keycode == KEY_V:
 			net.voice_talking = false
+	if state == State.PLAYING and mine_survival_active():
+		if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or (event is InputEventScreenTouch and event.pressed):
+			_mine_prompt.press()
+		get_viewport().set_input_as_handled()
+		return
 
 	if event is InputEventScreenTouch:
 		var te := event as InputEventScreenTouch
@@ -1255,6 +1537,8 @@ func _input(event: InputEvent) -> void:
 		if ui_mgr.disclaimer_active:
 			return
 		if state == State.DEAD and te.pressed:
+			if ui_mgr.architect_action_at(te.position):
+				return
 			advance_architect_dialogue()
 			get_viewport().set_input_as_handled()
 			return
@@ -1382,7 +1666,7 @@ func _input(event: InputEvent) -> void:
 				advance_architect_dialogue()
 				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_R:
-				reset_run(-1, checkpoint_room)
+				restart_from_checkpoint()
 				get_viewport().set_input_as_handled()
 			return
 		if state == State.MENU:
@@ -1402,7 +1686,7 @@ func _input(event: InputEvent) -> void:
 			elif ke.keycode == KEY_D or ke.keycode == KEY_RIGHT:
 				cycle_spectate_target(1)
 			elif ke.keycode == KEY_R:
-				reset_run(-1, checkpoint_room)
+				restart_from_checkpoint()
 			return
 		if ke.keycode == KEY_F11:
 			var win := get_window()
@@ -1443,6 +1727,8 @@ func _input(event: InputEvent) -> void:
 				player_ctrl.exit_locker(false, entity_dir)
 			elif player_ctrl.is_hiding and ke.keycode == KEY_S:
 				player_ctrl.exit_locker(true, entity_dir)
+			elif not player_ctrl.is_hiding and ke.keycode in [KEY_1, KEY_2]:
+				player_ctrl.set_active_tool(1 if ke.keycode == KEY_2 else 0)
 			elif ke.keycode == KEY_R:
 				player_ctrl.try_reload_flashlight(ui_mgr)
 			elif ke.keycode == KEY_M:

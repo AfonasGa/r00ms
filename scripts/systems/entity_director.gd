@@ -97,8 +97,9 @@ var a075_timer := 0.0
 var a075_cooldown := 34.0
 var a075_detect_accum := 0.0
 var a075_flash_fx_t := 0.0
-var a075_attack_step := 0
+const SHUTTER_PULL_TIME := 0.88
 var a075_attack_origin := Vector3.ZERO
+var a075_attack_view := Quaternion.IDENTITY
 var a075_node: Node3D = null
 var a075_sprite: Sprite3D = null
 var a075_omni: OmniLight3D = null
@@ -487,7 +488,6 @@ func _reset_a075_state() -> void:
 	a075_cooldown = rng.randf_range(30.0, 52.0) if rng != null else 34.0
 	a075_detect_accum = 0.0
 	a075_flash_fx_t = 0.0
-	a075_attack_step = 0
 	a075_scan_phase = 0.0
 	if is_instance_valid(a075_node):
 		a075_node.visible = false
@@ -1396,7 +1396,8 @@ func handle_remote_event(msg: Dictionary, is_playing: bool, is_dead: bool) -> bo
 			end_a90()
 		return true
 	if kind == "a075_end":
-		_reset_a075_state()
+		if a075_phase != 3:
+			_reset_a075_state()
 		return true
 	if kind == "a075_spawn":
 		if is_authority() or is_dead:
@@ -1538,7 +1539,6 @@ func start_a075_local(spawn_pos: Vector3) -> void:
 	a075_phase = 1
 	a075_timer = 2.2
 	a075_detect_accum = 0.0
-	a075_attack_step = 0
 	a075_scan_phase = 0.0
 	a075_node.position = spawn_pos
 	a075_node.visible = true
@@ -1575,8 +1575,8 @@ func process_a075(delta: float, is_playing: bool, is_dead: bool, active_modifier
 
 	a075_node.visible = not is_dead
 	a075_scan_phase += delta
-	# Subtle eerie hover bob
-	a075_sprite.position.y = sin(a075_scan_phase * 2.4) * 0.08
+	if a075_phase != 3:
+		a075_sprite.position.y = sin(a075_scan_phase * 2.4) * 0.08
 
 	if a075_phase == 1:
 		# Phase 1 (2.2s): Closed shutter charging flash capacitor
@@ -1596,7 +1596,7 @@ func process_a075(delta: float, is_playing: bool, is_dead: bool, active_modifier
 			audio.start_a075_scan()
 
 	elif a075_phase == 2:
-		# Phase 2 (4.0s): Open aperture scanning for flashlight beam or direct gaze
+		# Phase 2 (4.0s): Open aperture detects movement, light, and direct gaze.
 		a075_timer -= delta
 		var to_player := cam.global_position - a075_node.global_position
 		if to_player.length_squared() > 0.01:
@@ -1605,6 +1605,9 @@ func process_a075(delta: float, is_playing: bool, is_dead: bool, active_modifier
 
 		if is_playing and not player_ctrl.is_hiding:
 			var exposed := _check_a075_player_exposed()
+			var velocity := player_body.velocity
+			if Vector2(velocity.x, velocity.z).length_squared() > 0.25 and player_ctrl.breach_knockback_t <= 0.0:
+				exposed = maxf(exposed, 3.0)
 			if exposed > 0.0:
 				a075_detect_accum += delta * exposed
 				player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, clampf(a075_detect_accum / 0.55, 0.0, 1.0) * 0.025)
@@ -1628,18 +1631,28 @@ func process_a075(delta: float, is_playing: bool, is_dead: bool, active_modifier
 			audio.play_a075_despawn()
 
 	elif a075_phase == 3:
-		# Phase 3 (0.60s): 3-frame strobe Flash-Dash attack toward the player!
 		a075_timer -= delta
-		var prog := 1.0 - clampf(a075_timer / 0.60, 0.0, 1.0)
-		var step_i := 1 if prog < 0.35 else (2 if prog < 0.72 else 3)
-		if step_i != a075_attack_step:
-			a075_attack_step = step_i
-			var tgt_stop := cam.global_position + (-cam.global_transform.basis.z) * 1.35
-			tgt_stop.y = cam.global_position.y
-			var frac := 0.36 if step_i == 1 else (0.72 if step_i == 2 else 1.0)
-			a075_node.position = a075_attack_origin.lerp(tgt_stop, frac)
-			player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, 0.12)
-			a075_flash_fx_t = maxf(a075_flash_fx_t, 4.0)
+		if is_playing and not is_dead:
+			var progress := clampf(1.0 - a075_timer / SHUTTER_PULL_TIME, 0.0, 1.0)
+			var lens := a075_sprite.global_position
+			var approach := a075_attack_origin.direction_to(lens)
+			var stop := lens - approach * 0.09
+			var eye := a075_attack_origin.lerp(stop, progress * progress)
+			player_body.global_position += eye - cam.global_position
+			player_body.velocity = Vector3.ZERO
+			var facing := a075_attack_view
+			if approach.length_squared() > 0.9:
+				var up := Vector3.UP if absf(approach.y) < 0.999 else Vector3.FORWARD
+				var lens_view := Basis.looking_at(approach, up).get_rotation_quaternion()
+				facing = facing.slerp(lens_view, smoothstep(0.0, 0.85, progress))
+			var elapsed := SHUTTER_PULL_TIME * progress
+			var tremor := deg_to_rad(2.2) * smoothstep(0.0, 0.8, progress)
+			var shake := Vector3(
+				sin(TAU * 9.0 * elapsed),
+				sin(TAU * 7.0 * elapsed) * 0.65,
+				sin(TAU * 11.0 * elapsed) * 0.8
+			) * tremor
+			cam.global_basis = Basis(facing) * Basis.from_euler(shake)
 		if a075_timer <= 0.0:
 			_finish_a075_attack()
 
@@ -1683,10 +1696,13 @@ func _check_a075_player_exposed() -> float:
 
 
 func _trigger_a075_flash_attack() -> void:
+	if player_ctrl.admin.god_mode and bool(game.call("can_use_admin")):
+		_finish_a075_attack()
+		return
 	a075_phase = 3
-	a075_timer = 0.60
-	a075_attack_step = 0
-	a075_attack_origin = a075_node.position
+	a075_timer = SHUTTER_PULL_TIME
+	a075_attack_origin = cam.global_position
+	a075_attack_view = cam.global_basis.orthonormalized().get_rotation_quaternion()
 	a075_spot.visible = false
 	var t_atk := a075_textures.get("attack") as Texture2D
 	if t_atk != null:
@@ -1694,7 +1710,8 @@ func _trigger_a075_flash_attack() -> void:
 		a075_sprite.pixel_size = 2.75 / float(maxi(t_atk.get_width(), 1))
 	a075_omni.light_color = Color(1.0, 0.96, 0.85)
 	a075_omni.light_energy = 11.0
-	a075_flash_fx_t = 4.0
+	a075_flash_fx_t = 0.0
+	audio.stop_a075_scan()
 	audio.play_a075_attack()
 
 

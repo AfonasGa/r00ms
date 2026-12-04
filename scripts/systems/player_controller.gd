@@ -34,6 +34,7 @@ var cam_roll := 0.0
 var fov := 75.0
 var step_timer := 0.0
 var bob_phase := 0.0
+var movement_camera_offset := Vector3.ZERO
 var shake_amount := 0.0
 var revive_heartbeat_timer := 0.0
 var revive_beat_accum := 0.0
@@ -49,10 +50,6 @@ var pickup_hand_timer := 0.0
 var vm_equip_t := 1.0
 var vm_click_jolt := 0.0
 var damage_kick := 0.0
-var door_tp_t := 1.0
-var door_tp_from := Vector3.ZERO
-var door_tp_to := Vector3.ZERO
-var door_tp_dur := 0.22
 
 # Locker / Fridge / Under-Desk Hiding
 var is_hiding := false
@@ -88,6 +85,7 @@ var active_tool := 0 # 0 = standard, 1 = gummy
 var has_gummy := false
 var std_battery := 150.0
 var gummy_battery := 100.0
+var _flashlight_before_switch := true
 var batteries := 0
 var was_light_before_hide := true
 var std_low_power := false
@@ -215,8 +213,8 @@ func set_dust_enabled(en: bool) -> void:
 		ambient_dust.emitting = en
 
 
-func is_action_locked() -> bool:
-	return locker_transition_t < 1.0 or door_hand_timer > 0.0 or battery_inspect_timer > 0.0
+func is_action_locked(include_door_hand: bool = true) -> bool:
+	return locker_transition_t < 1.0 or (include_door_hand and door_hand_timer > 0.0) or battery_inspect_timer > 0.0 or bool(game.call("mine_survival_active"))
 
 
 func build_viewmodel() -> void:
@@ -345,7 +343,6 @@ func reset_for_run(start_room: int = 0) -> void:
 	vm_click_jolt = 0.0
 	damage_kick = 0.0
 	pant_timer = 0.0
-	door_tp_t = 1.0
 
 	is_hiding = false
 	hiding_room_idx = -1
@@ -365,6 +362,7 @@ func reset_for_run(start_room: int = 0) -> void:
 
 	light_on = true
 	active_tool = 0
+	_flashlight_before_switch = true
 	has_gummy = false
 	std_battery = 150.0
 	gummy_battery = 100.0
@@ -400,6 +398,7 @@ func reset_for_run(start_room: int = 0) -> void:
 	yaw = 0.0
 	pitch = 0.0
 	cam_roll = 0.0
+	movement_camera_offset = Vector3.ZERO
 	hiding_door_lifted = false
 	a085_grab_locked = false
 	breach_knockback_t = 0.0
@@ -417,17 +416,22 @@ func reset_for_run(start_room: int = 0) -> void:
 func equip_gummy() -> void:
 	has_gummy = true
 	gummy_battery = 100.0
-	if active_tool != 1:
-		active_tool = 1
-		vm_equip_t = 0.0
-		rmb_held = false
-		light_on = true
-		audio.play_flashlight_click()
+	set_active_tool(1)
 
 
 func set_active_tool(tool_idx: int) -> void:
-	if tool_idx == 1 and has_gummy:
-		equip_gummy()
+	if tool_idx not in [0, 1] or tool_idx == active_tool or (tool_idx == 1 and not has_gummy):
+		return
+	if tool_idx == 1:
+		_flashlight_before_switch = light_on
+		light_on = true
+	else:
+		light_on = _flashlight_before_switch and std_battery > 0.0
+	active_tool = tool_idx
+	vm_equip_t = 0.0
+	rmb_held = false
+	mobile_gummy_held = false
+	audio.play_flashlight_click()
 
 
 func trigger_pickup_anim() -> void:
@@ -477,25 +481,9 @@ func apply_camera_rotation() -> void:
 			inspect_pitch = ease((2.0 - prog) / 0.6, 0.4) * 0.28
 	cam.rotation = Vector3(pitch + inspect_pitch + damage_kick * 0.65 + revive_cam_rot.x, 0.0, cam_roll + damage_kick * 0.85 + revive_cam_rot.z)
 	cam.position = Vector3(0.0, 1.48 + revive_cam_offset.y, 0.0)
+	if not is_hiding:
+		cam.position += movement_camera_offset
 
-
-func begin_door_teleport(r: RoomScene) -> void:
-	if r == null or not is_instance_valid(r.exit_anchor):
-		return
-	var door_pos := r.exit_anchor.global_position
-	var flat := door_pos - player_body.global_position
-	flat.y = 0.0
-	var dist := flat.length()
-	# Only micro-glide when reasonably close so opening from far (~3.4m) doesn't teleport abruptly across the room
-	if dist < 0.30 or dist > 2.35:
-		return
-	var target := door_pos - flat.normalized() * 0.95
-	target.y = player_body.global_position.y
-	door_tp_from = player_body.global_position
-	door_tp_to = target
-	door_tp_t = 0.0
-	door_tp_dur = 0.22 if dist > 1.6 else 0.16
-	shake_amount = maxf(shake_amount, 0.009)
 
 
 func toggle_flashlight(entities: EntityDirector, ui_mgr: UIManager) -> void:
@@ -836,17 +824,13 @@ func process_flashlight(delta: float, active_modifiers: Dictionary, entities: En
 
 
 func process_movement(delta: float, active_modifiers: Dictionary, chat_open: bool, entities: EntityDirector, rng: RandomNumberGenerator) -> void:
-	if door_tp_t < 1.0:
-		door_tp_t = minf(door_tp_t + delta / maxf(door_tp_dur, 0.01), 1.0)
-		var tp_p := ease(door_tp_t, 0.38)
-		player_body.global_position = door_tp_from.lerp(door_tp_to, tp_p)
+	movement_camera_offset = Vector3.ZERO
+	if entities.a075_active and entities.a075_phase == 3:
 		player_body.velocity = Vector3.ZERO
-		cam_roll = sin(tp_p * PI) * 0.055
-		if door_tp_t >= 1.0:
-			cam_roll = 0.0
+		is_sprinting = false
 		return
 
-	if is_action_locked() or chat_open:
+	if is_action_locked(false) or chat_open:
 		player_body.velocity.x = 0.0
 		player_body.velocity.z = 0.0
 		player_body.move_and_slide()
@@ -915,7 +899,8 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 			audio.play_pant(pant_inhale)
 			pant_inhale = not pant_inhale
 
-	cam_roll = lerpf(cam_roll, -inp.x * 0.020, 1.0 - exp(-10.0 * delta))
+	var move_roll := -inp.x * 0.014 if settings.head_bob_enabled else 0.0
+	cam_roll = lerpf(cam_roll, move_roll, 1.0 - exp(-10.0 * delta))
 
 	var speed := 3.7
 	if wants_sprint:
@@ -968,10 +953,10 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 		rng.randf_range(-shake_amount, shake_amount),
 		0.0
 	)
-	var bob_y := (sin(bob_phase) * 0.032) if settings.head_bob_enabled else 0.0
-	var breath_bob := sin(float(Time.get_ticks_msec()) * 0.0055) * (0.022 if exhausted else 0.0)
+	var bob_y := sin(bob_phase) * 0.021 * smoothstep(0.7, 2.8, horiz_spd) if settings.head_bob_enabled else 0.0
+	var breath_bob := sin(float(Time.get_ticks_msec()) * 0.0055) * 0.012 if exhausted and settings.head_bob_enabled else 0.0
 	if locker_transition_t >= 1.0:
-		cam.position = Vector3(0.0, 1.48 - breach_land_dip + bob_y + breath_bob, 0.0) + shake_off
+		movement_camera_offset = Vector3(0.0, -breach_land_dip + bob_y + breath_bob, 0.0) + shake_off * 0.60
 
 	room_mgr.update_player_current_room(player_body.position, settings.room_vis_radius)
 
@@ -1063,10 +1048,10 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 	hide_pitch_offset = lerpf(hide_pitch_offset, target_hide_pitch, look_alpha)
 
 	var target_fov := (settings.base_fov - 9.0) if is_hiding else settings.base_fov
-	if not is_hiding:
+	if not is_hiding and settings.head_bob_enabled:
 		var hspd := Vector2(player_body.velocity.x, player_body.velocity.z).length()
 		if hspd > 4.6:
-			target_fov = settings.base_fov + 6.0
+			target_fov = settings.base_fov + 3.0
 	fov = lerpf(fov, target_fov, 1.0 - exp(-10.0 * delta))
 	cam.fov = fov
 
@@ -1190,7 +1175,7 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 
 		# Natural subtle camera roll when strafing/turning
 		var strafe_dot := player_body.velocity.dot(cam.global_transform.basis.x)
-		var strafe_tilt := clampf(-strafe_dot * 0.0055, -0.035, 0.035)
+		var strafe_tilt := clampf(-strafe_dot * 0.0035, -0.025, 0.025) if settings.head_bob_enabled else 0.0
 		cam.rotation.z = lerpf(cam.rotation.z, strafe_tilt, 1.0 - exp(-10.0 * delta))
 
 		if door_hand_timer > 0.0:

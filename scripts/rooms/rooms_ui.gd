@@ -1,6 +1,12 @@
 class_name RoomsUI
 extends RefCounted
 
+const INK := Color("#101317")
+const PAPER := Color("#e8e2d6")
+const MUTED := Color("#aeaa9f")
+const LAMP := Color("#e4ba73")
+const STEEL := Color("#71818c")
+
 ## UI styling helpers for the Rooms HUD, pause menu, and Architect death overlay.
 
 
@@ -76,6 +82,20 @@ static func style_link_button(btn: Button, font_size: int = 30, align: int = HOR
 	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
 	btn.add_theme_color_override("font_pressed_color", Color(1.0, 1.0, 1.0, 1.0))
 	btn.add_theme_color_override("font_focus_color", Color(1.0, 1.0, 1.0, 1.0))
+
+
+static func style_menu_action(button: Button, font_size: int, alignment: HorizontalAlignment, primary: bool = false) -> void:
+	style_link_button(button, font_size, alignment)
+	button.focus_mode = Control.FOCUS_ALL
+	var focus := StyleBoxFlat.new()
+	focus.draw_center = false
+	focus.border_width_bottom = 1
+	focus.border_color = LAMP
+	button.add_theme_stylebox_override("focus", focus)
+	button.add_theme_color_override("font_color", LAMP if primary else PAPER)
+	button.add_theme_color_override("font_hover_color", LAMP.lightened(0.30))
+	button.add_theme_color_override("font_focus_color", LAMP.lightened(0.30))
+	button.add_theme_color_override("font_disabled_color", STEEL)
 
 
 ## Fine animated film-grain / white-noise overlay material.

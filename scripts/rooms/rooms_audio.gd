@@ -37,6 +37,7 @@ var _hb_timer := 0.0
 var _room_ambient: AudioStreamPlayer
 var _sfx_heartbeat: AudioStreamPlayer
 var _sfx_door_open: AudioStreamPlayer
+var _door_impact: AudioStream
 var _sfx_locker_enter: AudioStreamPlayer
 var _sfx_locker_exit: AudioStreamPlayer
 var _sfx_desk_crawl: AudioStreamPlayer
@@ -79,10 +80,8 @@ var _death_player: AudioStreamPlayer
 var _darkness_whisper: AudioStreamPlayer
 var _foot_iron: AudioStreamPlayer
 var _foot_carpet: AudioStreamPlayer
-var _foot_iron_cutoff := 0.0
-var _foot_carpet_cutoff := 0.0
-var _foot_iron_cursor := 0
-var _foot_carpet_cursor := 0
+
+var _sfx_menu_confirm: AudioStreamPlayer
 var _a60_stream_active := false
 var _hs_pitch_timer := 0.0
 var _hs_pitch_cur := 1.0
@@ -113,6 +112,7 @@ func _exit_tree() -> void:
 	if is_instance_valid(_room_ambient) and _room_ambient.playing:
 		_room_ambient.stop()
 	stop()
+
 
 
 func _setup_audio_players() -> void:
@@ -151,7 +151,9 @@ func _setup_audio_players() -> void:
 	_sfx_heartbeat = _make_stream_player("res://assets/sound/sfx/heartbeat.wav", false, "Ambient", 2)
 
 	# Foley & UI SFX
+	_sfx_menu_confirm = _make_stream_player("res://assets/sound/sfx/menu_confirm.wav", false, "SFX")
 	_sfx_door_open = _make_stream_player("res://assets/sound/sfx/door_open.wav", false, "SFX", 3)
+	_door_impact = load("res://assets/sound/sfx/door_stop.wav") as AudioStream
 	_sfx_locker_enter = _make_stream_player("res://assets/sound/sfx/locker_enter.wav", false, "SFX", 2)
 	_sfx_locker_exit = _make_stream_player("res://assets/sound/sfx/locker_exit.wav", false, "SFX", 2)
 	_sfx_desk_crawl = _make_stream_player("res://assets/sound/sfx/desk_crawl.wav", false, "SFX", 2)
@@ -166,8 +168,8 @@ func _setup_audio_players() -> void:
 	_sfx_arch_appear = _make_stream_player("res://assets/sound/sfx/architect_appear.wav", false, "SFX", 2)
 	_sfx_arch_blip = _make_stream_player("res://assets/sound/sfx/architect_blip.wav", false, "SFX", 4)
 	_death_player = _make_stream_player("res://assets/sound/Dead_sound_effect.mp3", false, "SFX")
-	_foot_iron = _make_stream_player("res://assets/sound/foot/footsteps-iron-record.mp3", false, "SFX")
-	_foot_carpet = _make_stream_player("res://assets/sound/foot/hard-carpet-footwork-shoes-footsteps-walking-ntg3.mp3", false, "SFX")
+	_foot_iron = _make_stream_player("res://assets/sound/sfx/step_metal.wav", false, "SFX")
+	_foot_carpet = _make_stream_player("res://assets/sound/sfx/step_carpet.wav", false, "SFX")
 
 	# Entities
 	_sfx_a90_warn = _make_stream_player("res://assets/sound/sfx/a90_warn.wav", false, "Entities", 2)
@@ -200,7 +202,7 @@ func _setup_audio_players() -> void:
 	apply_volume_settings()
 
 	if _room_ambient != null and _room_ambient.stream != null:
-		_room_ambient.volume_db = -14.0
+		_room_ambient.volume_db = -22.0
 		_room_ambient.play()
 
 
@@ -561,59 +563,65 @@ func update_a120_mix(delta: float, distance: float, phase: int) -> bool:
 
 
 func play_step(sprinting: bool, surface: String = "carpet") -> void:
-	if muted:
-		return
-	var is_metal := (surface == "metal")
-	var player: AudioStreamPlayer = _foot_iron if is_metal else _foot_carpet
-	if player != null and player.stream != null:
-		var stream_len := player.stream.get_length()
-		var slice_dur := 0.23 if sprinting else 0.27
-		var start_sec := 0.12
-		if stream_len > 1.2:
-			var step_slots := 6
-			var cursor := _foot_iron_cursor if is_metal else _foot_carpet_cursor
-			cursor = (cursor + 1 + _hs_rng.randi_range(0, 1)) % step_slots
-			if is_metal:
-				_foot_iron_cursor = cursor
-			else:
-				_foot_carpet_cursor = cursor
-			var usable := maxf(stream_len - slice_dur - 0.35, 0.4)
-			start_sec = 0.14 + (float(cursor) / float(step_slots)) * usable
-		player.pitch_scale = _hs_rng.randf_range(1.06, 1.18) if sprinting else _hs_rng.randf_range(0.92, 1.04)
-		if is_metal:
-			player.volume_db = -2.0 if sprinting else -4.8
-			_foot_iron_cutoff = slice_dur
-			if _foot_carpet != null:
-				_foot_carpet.stop()
-		else:
-			player.volume_db = -10.5 if sprinting else -13.5
-			_foot_carpet_cutoff = slice_dur
-			if _foot_iron != null:
-				_foot_iron.stop()
-		player.play(start_sec)
+	var metal := surface == "metal"
+	var player := _foot_iron if metal else _foot_carpet
+	var gain := -10.0 if metal else -13.0
+	if sprinting:
+		_play_sfx(player, gain + 3.0, 0.99, 1.12)
+	else:
+		_play_sfx(player, gain, 0.90, 1.04)
 
 
 func play_door_open() -> void:
-	_play_sfx(_sfx_door_open, -2.5, 0.94, 1.06)
+	_play_sfx(_sfx_door_open, -8.0, 0.96, 1.04)
+
+
+func play_room_door(at: Vector3, slam: bool) -> void:
+	_play_door_at(_sfx_door_open.stream, at, -7.0 if slam else -9.0, _hs_rng.randf_range(0.94, 1.02))
+
+
+func play_door_impact(at: Vector3) -> void:
+	_play_door_at(_door_impact, at, -9.0, _hs_rng.randf_range(0.95, 1.06))
+
+
+func _play_door_at(stream: AudioStream, at: Vector3, gain: float, pitch: float) -> void:
+	if muted or stream == null:
+		return
+	var sound := AudioStreamPlayer3D.new()
+	sound.bus = &"SFX"
+	sound.stream = stream
+	sound.volume_db = gain
+	sound.pitch_scale = pitch
+	sound.unit_size = 3.2
+	sound.max_distance = 15.0
+	add_child(sound)
+	sound.global_position = at
+	sound.finished.connect(sound.queue_free)
+	sound.play()
 
 
 func play_locker_toggle(entering: bool) -> void:
 	if entering:
-		_play_sfx(_sfx_locker_enter, -2.5, 0.95, 1.05)
+		_play_sfx(_sfx_locker_enter, -9.0, 0.96, 1.04)
 	else:
-		_play_sfx(_sfx_locker_exit, -2.5, 0.95, 1.05)
+		_play_sfx(_sfx_locker_exit, -9.0, 0.96, 1.04)
 
 
 func play_flashlight_click() -> void:
-	_play_sfx(_sfx_flashlight_click, -4.0, 0.96, 1.04)
+	_play_sfx(_sfx_flashlight_click, -12.0, 0.97, 1.03)
 
 
 func play_gummy_shake() -> void:
-	_play_sfx(_sfx_gummy_shake, -3.0, 0.93, 1.09)
+	_play_sfx(_sfx_gummy_shake, -10.0, 0.96, 1.06)
+
+
+
+func play_menu_confirm() -> void:
+	_play_sfx(_sfx_menu_confirm, -16.0)
 
 
 func play_pickup() -> void:
-	_play_sfx(_sfx_pickup, -3.5, 0.96, 1.05)
+	_play_sfx(_sfx_pickup, -10.0, 0.97, 1.03)
 
 
 func play_a90_warn() -> void:
@@ -638,15 +646,6 @@ func play_architect_blip(pitch_mul: float = 1.0) -> void:
 
 
 func _process(delta: float) -> void:
-	if _foot_iron_cutoff > 0.0:
-		_foot_iron_cutoff -= delta
-		if _foot_iron_cutoff <= 0.0 and _foot_iron != null and _foot_iron.playing:
-			_foot_iron.stop()
-	if _foot_carpet_cutoff > 0.0:
-		_foot_carpet_cutoff -= delta
-		if _foot_carpet_cutoff <= 0.0 and _foot_carpet != null and _foot_carpet.playing:
-			_foot_carpet.stop()
-
 	if low_hp_mode:
 		_hb_timer -= delta
 		if _hb_timer <= 0.0:

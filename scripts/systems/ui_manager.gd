@@ -22,7 +22,6 @@ var lobby_list_box: VBoxContainer = null
 var reticle_ring: RoomsUI.ReticleRing = null
 var reticle_screen_pos := Vector2.ZERO
 var reticle_lag_offset := Vector2.ZERO
-var reticle_radius := 6.5
 
 var toast_timer := 0.0
 var toast_alpha := 0.0
@@ -160,6 +159,7 @@ func _build_all_ui() -> void:
 	_build_pause_and_panels(root)
 	_build_architect_and_spectate(root)
 	_build_chat(root)
+	_build_toast(root)
 
 	# In-game dummi Face Editor overlay
 	face_editor = FaceEditor.new()
@@ -240,8 +240,9 @@ void fragment() {
 	float ell = length(vec2(d.x / rx, d.y / ry));
 	float black_mask = smoothstep(0.72, 1.05, ell) * smoothstep(0.02, 0.25, shrink_amt);
 	if (shrink_amt >= 0.985) { black_mask = 1.0; }
-	vec3 col = mix(vec3(0.0), vec3(0.82, 0.03, 0.03), red_amt * (1.0 - black_mask * 0.65));
-	COLOR = vec4(col, clamp(max(black_mask, red_amt), 0.0, 1.0));
+	float edge = smoothstep(0.14, 0.70, length(UV - 0.5));
+	vec3 col = vec3(0.25, 0.035, 0.028) * red_amt * (1.0 - black_mask);
+	COLOR = vec4(col, max(black_mask, red_amt * (0.12 + 0.73 * edge)));
 }"""
 	var iris_mat := ShaderMaterial.new()
 	iris_mat.shader = iris_sh
@@ -445,26 +446,11 @@ void fragment() {
 	hud_group.add_child(reticle_ring)
 	ui["reticle_ring"] = reticle_ring
 
-	var prompt_wrap := CenterContainer.new()
-	prompt_wrap.set_anchors_preset(Control.PRESET_CENTER)
-	prompt_wrap.offset_left = -360
-	prompt_wrap.offset_right = 360
-	prompt_wrap.offset_top = 58
-	prompt_wrap.offset_bottom = 104
-	prompt_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_group.add_child(prompt_wrap)
+	_build_haste_indicator(hud_group)
+	_build_mobile_ui(hud_group)
 
-	var prompt_lbl := Label.new()
-	prompt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	prompt_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	prompt_lbl.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
-	prompt_lbl.add_theme_font_size_override("font_size", 18)
-	prompt_lbl.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 0.96))
-	prompt_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.86))
-	prompt_lbl.add_theme_constant_override("outline_size", 5)
-	prompt_wrap.add_child(prompt_lbl)
-	ui["prompt_lbl"] = prompt_lbl
 
+func _build_toast(root: Control) -> void:
 	var toast_lbl := Label.new()
 	toast_lbl.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	toast_lbl.offset_left = -430
@@ -481,10 +467,12 @@ void fragment() {
 	toast_lbl.modulate.a = 0.0
 	toast_lbl.visible = false
 	toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_group.add_child(toast_lbl)
+	root.add_child(toast_lbl)
 	ui["toast"] = toast_lbl
 	ui["toast_lbl"] = toast_lbl
 
+
+func _build_haste_indicator(hud_group: Control) -> void:
 	var haste_lbl := Label.new()
 	haste_lbl.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	haste_lbl.offset_top = 22
@@ -502,11 +490,12 @@ void fragment() {
 	ui["haste_lbl"] = haste_lbl
 
 	var voice_lbl := Label.new()
-	voice_lbl.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	voice_lbl.offset_left = 24
-	voice_lbl.offset_top = 74
-	voice_lbl.offset_right = 260
-	voice_lbl.offset_bottom = 104
+	voice_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	voice_lbl.offset_left = -212
+	voice_lbl.offset_top = 22
+	voice_lbl.offset_right = -24
+	voice_lbl.offset_bottom = 54
+	voice_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	voice_lbl.text = "🎙 ГОЛОС [V]"
 	voice_lbl.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
 	voice_lbl.add_theme_font_size_override("font_size", 16)
@@ -517,9 +506,6 @@ void fragment() {
 	voice_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_group.add_child(voice_lbl)
 	ui["voice_indicator"] = voice_lbl
-
-	_build_mobile_ui(hud_group)
-
 
 func _build_a90_ui(root: Control) -> void:
 	var a90_root := Control.new()
@@ -619,78 +605,59 @@ func _build_main_menu(root: Control) -> void:
 
 	var bg := ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.008, 0.009, 0.013, 0.90)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var shade := Shader.new()
+	shade.code = """
+shader_type canvas_item;
+uniform bool front = true;
+uniform vec3 ink : source_color = vec3(0.06, 0.075, 0.09);
+void fragment() {
+	float left = 1.0 - smoothstep(0.27, 0.75, UV.x);
+	float edge = smoothstep(0.18, 0.77, length(UV - vec2(0.63, 0.45)));
+	float alpha = front ? mix(0.19 + edge * 0.29, 0.94, left) : 0.93;
+	COLOR = vec4(ink, alpha);
+}"""
+	var shade_material := ShaderMaterial.new()
+	shade_material.shader = shade
+	shade_material.set_shader_parameter("ink", Vector3(RoomsUI.INK.r, RoomsUI.INK.g, RoomsUI.INK.b))
+	bg.material = shade_material
 	menu.add_child(bg)
 	ui["menu_bg"] = bg
 
-	var noise := ColorRect.new()
-	noise.set_anchors_preset(Control.PRESET_FULL_RECT)
-	noise.material = RoomsUI.make_noise_material(0.55, 1.0)
-	noise.color = Color.WHITE
-	noise.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	menu.add_child(noise)
-
-	var head := Control.new()
-	head.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	head.offset_top = 54
-	head.offset_bottom = 238
-	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	menu.add_child(head)
-
 	var title := Label.new()
 	title.text = "r00ms"
-	title.set_anchors_preset(Control.PRESET_FULL_RECT)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
-	title.add_theme_font_size_override("font_size", 104)
-	title.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99, 1.0))
+	title.add_theme_color_override("font_color", RoomsUI.PAPER)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	head.add_child(title)
+	menu.add_child(title)
 	ui["menu_title"] = title
 
-	var rule := ColorRect.new()
-	rule.anchor_left = 0.33
-	rule.anchor_right = 0.67
-	rule.anchor_top = 1.0
-	rule.anchor_bottom = 1.0
-	rule.offset_top = -12
-	rule.offset_bottom = -11
-	rule.color = Color(1.0, 1.0, 1.0, 0.45)
-	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	head.add_child(rule)
-	ui["menu_rule"] = rule
+	var make_view := func(id: String) -> VBoxContainer:
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.follow_focus = true
+		menu.add_child(scroll)
+		ui["menu_view_" + id] = scroll
+		var content := VBoxContainer.new()
+		content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		content.add_theme_constant_override("separation", 6)
+		scroll.add_child(content)
+		ui["menu_body_" + id] = content
+		return content
 
-	var slot := Control.new()
-	slot.set_anchors_preset(Control.PRESET_CENTER)
-	slot.offset_left = -260
-	slot.offset_right = 260
-	slot.offset_top = -20
-	slot.offset_bottom = 320
-	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	menu.add_child(slot)
-
-	var make_view := func() -> VBoxContainer:
-		var v := VBoxContainer.new()
-		v.set_anchors_preset(Control.PRESET_FULL_RECT)
-		v.add_theme_constant_override("separation", 4)
-		slot.add_child(v)
-		return v
-
-	var make_item := func(parent: VBoxContainer, txt: String, cb: Callable, sz: int = 30, ui_key: String = "") -> Button:
+	var make_item := func(parent: VBoxContainer, txt: String, cb: Callable, sz: int = 26, ui_key: String = "") -> Button:
 		var b := Button.new()
 		b.text = txt
 		b.custom_minimum_size = Vector2(0, 46)
-		RoomsUI.style_link_button(b, sz, HORIZONTAL_ALIGNMENT_CENTER)
-		b.pressed.connect(cb)
-		b.mouse_entered.connect(func() -> void:
-			var tw := create_tween()
-			tw.tween_property(b, "modulate", Color(1.12, 1.14, 1.20, 1.0), 0.12)
-		)
-		b.mouse_exited.connect(func() -> void:
-			var tw := create_tween()
-			tw.tween_property(b, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.14)
+		var is_home: bool = parent == ui.get("menu_body_main")
+		var primary := ui_key in ["m_btn_start", "m_btn_solo", "btn_start_multi"]
+		RoomsUI.style_menu_action(b, sz, HORIZONTAL_ALIGNMENT_LEFT if is_home else HORIZONTAL_ALIGNMENT_CENTER, primary)
+		if is_home:
+			b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		b.pressed.connect(func() -> void:
+			if audio != null:
+				audio.play_menu_confirm()
+			cb.call()
 		)
 		parent.add_child(b)
 		if not ui_key.is_empty():
@@ -709,19 +676,35 @@ func _build_main_menu(root: Control) -> void:
 	menu.add_child(btn_lang_top)
 	ui["btn_lang_menu"] = btn_lang_top
 
-	var v_main: VBoxContainer = make_view.call()
-	var v_play: VBoxContainer = make_view.call()
-	var v_multi: VBoxContainer = make_view.call()
-	var v_credits: VBoxContainer = make_view.call()
-	ui["menu_view_main"] = v_main
-	ui["menu_view_play"] = v_play
-	ui["menu_view_multi"] = v_multi
-	ui["menu_view_credits"] = v_credits
+	var v_main: VBoxContainer = make_view.call("main")
+	var v_play: VBoxContainer = make_view.call("play")
+	var v_multi: VBoxContainer = make_view.call("multi")
+	var v_credits: VBoxContainer = make_view.call("credits")
 
-	make_item.call(v_main, "start", func() -> void: set_menu_view("play"), 34, "m_btn_start")
-	make_item.call(v_main, "dummi face", func() -> void: open_face_editor(), 28, "m_btn_face")
-	make_item.call(v_main, "credits", func() -> void: set_menu_view("credits"), 28, "m_btn_credits")
-	make_item.call(v_main, "settings", func() -> void: open_menu_settings(), 28, "m_btn_settings")
+	make_item.call(v_main, "Play", func() -> void: game.call("menu_begin_game", false, ""), 34, "m_btn_start")
+	var start_room := Label.new()
+	start_room.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
+	start_room.add_theme_font_size_override("font_size", 15)
+	start_room.add_theme_color_override("font_color", RoomsUI.MUTED)
+	v_main.add_child(start_room)
+	ui["menu_home_checkpoint"] = start_room
+	var action_gap := Control.new()
+	action_gap.custom_minimum_size.y = 5
+	v_main.add_child(action_gap)
+	make_item.call(v_main, "Multiplayer", func() -> void: set_menu_view("multi"), 23, "m_btn_home_multi")
+	make_item.call(v_main, "Rooms and modifiers", func() -> void: set_menu_view("play"), 23, "m_btn_home_options")
+	make_item.call(v_main, "Settings", func() -> void: open_menu_settings(), 23, "m_btn_settings")
+	var extras := HBoxContainer.new()
+	extras.add_theme_constant_override("separation", 25)
+	v_main.add_child(extras)
+	for action in [["Edit face", "m_btn_face", func() -> void: open_face_editor()], ["Credits", "m_btn_credits", func() -> void: set_menu_view("credits")], ["Exit", "menu_exit", func() -> void: get_tree().quit()]]:
+		var extra := Button.new()
+		extra.text = action[0]
+		extra.custom_minimum_size.y = 40
+		RoomsUI.style_menu_action(extra, 15, HORIZONTAL_ALIGNMENT_LEFT)
+		extra.pressed.connect(action[2])
+		extras.add_child(extra)
+		ui[action[1]] = extra
 
 	make_item.call(v_play, "solo", func() -> void: game.call("menu_begin_game", false, ""), 34, "m_btn_solo")
 
@@ -735,8 +718,8 @@ func _build_main_menu(root: Control) -> void:
 	var cp_hdr := Label.new()
 	cp_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cp_hdr.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
-	cp_hdr.add_theme_font_size_override("font_size", 12)
-	cp_hdr.add_theme_color_override("font_color", Color(0.72, 0.76, 0.84, 0.55))
+	cp_hdr.add_theme_font_size_override("font_size", 15)
+	cp_hdr.add_theme_color_override("font_color", RoomsUI.MUTED)
 	cp_wrap.add_child(cp_hdr)
 	ui["cp_hdr"] = cp_hdr
 
@@ -749,7 +732,7 @@ func _build_main_menu(root: Control) -> void:
 	for cp_room: int in [0, 50, 100, 150, 200, 250]:
 		var cb := Button.new()
 		cb.custom_minimum_size = Vector2(68, 28)
-		RoomsUI.style_link_button(cb, 15, HORIZONTAL_ALIGNMENT_CENTER)
+		RoomsUI.style_menu_action(cb, 15, HORIZONTAL_ALIGNMENT_CENTER)
 		var r_num: int = cp_room
 		cb.pressed.connect(func() -> void:
 			if settings != null and r_num <= settings.max_checkpoint_unlocked:
@@ -802,7 +785,7 @@ func _build_main_menu(root: Control) -> void:
 	var btn_copy := Button.new()
 	btn_copy.text = RoomsI18n.t("menu_copy_ip")
 	btn_copy.custom_minimum_size = Vector2(0, 28)
-	RoomsUI.style_link_button(btn_copy, 14, HORIZONTAL_ALIGNMENT_CENTER)
+	RoomsUI.style_menu_action(btn_copy, 14, HORIZONTAL_ALIGNMENT_CENTER)
 	btn_copy.pressed.connect(func() -> void:
 		var cur_ip: String = net._get_local_lan_ip() if net != null else "127.0.0.1"
 		DisplayServer.clipboard_set("%s:%d" % [cur_ip, RoomsNet.ENET_PORT])
@@ -845,7 +828,7 @@ func _build_main_menu(root: Control) -> void:
 	var btn_join := Button.new()
 	btn_join.text = RoomsI18n.t("menu_join")
 	btn_join.custom_minimum_size = Vector2(84, 40)
-	RoomsUI.style_link_button(btn_join, 20)
+	RoomsUI.style_menu_action(btn_join, 20, HORIZONTAL_ALIGNMENT_CENTER)
 	btn_join.pressed.connect(func() -> void:
 		var raw: String = lan_edit.text.strip_edges().replace(" ", "")
 		if raw.is_empty():
@@ -871,6 +854,7 @@ func _build_main_menu(root: Control) -> void:
 		show_toast(RoomsI18n.t("toast_lan_joining", [ip, port]), 3.0)
 	)
 	lan_row.add_child(btn_join)
+	lan_edit.text_submitted.connect(func(_value: String) -> void: btn_join.pressed.emit())
 	ui["m_btn_lan_join"] = btn_join
 
 	# Auto-discovered LAN servers (essential for easy one-tap mobile Wi-Fi play!)
@@ -936,8 +920,7 @@ func _build_main_menu(root: Control) -> void:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.custom_minimum_size = Vector2(0, 36)
-		btn.focus_mode = Control.FOCUS_NONE
-		RoomsUI.style_link_button(btn, 18, HORIZONTAL_ALIGNMENT_LEFT)
+		RoomsUI.style_menu_action(btn, 18, HORIZONTAL_ALIGNMENT_LEFT)
 		btn.set_meta("mod_name", m_name)
 		ui["menu_mod_btn_" + m_key] = btn
 		btn.pressed.connect(func() -> void: game.call("toggle_modifier", m_key, m_name))
@@ -990,19 +973,54 @@ func _build_main_menu(root: Control) -> void:
 	ui["cred_lbl"] = cred_lbl
 	make_item.call(v_credits, "back", func() -> void: set_menu_view("main"), 22, "m_btn_cred_back")
 
-	var btn_quit := Button.new()
-	btn_quit.text = "exit"
-	btn_quit.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	btn_quit.offset_left = -140
-	btn_quit.offset_right = 140
-	btn_quit.offset_top = -104
-	btn_quit.offset_bottom = -52
-	RoomsUI.style_link_button(btn_quit, 26, HORIZONTAL_ALIGNMENT_CENTER)
-	btn_quit.pressed.connect(func() -> void: get_tree().quit())
-	menu.add_child(btn_quit)
-	ui["menu_exit"] = btn_quit
-
+	menu.resized.connect(_layout_main_menu)
 	set_menu_view("main", false)
+
+
+func _layout_main_menu() -> void:
+	if not ui.has("menu_view_main"):
+		return
+	var menu := ui["main_menu"] as Control
+	var size := menu.size
+	var home := menu_view == "main"
+	var narrow := size.x < 1120.0
+	var home_margin := clampf(size.x * 0.085, 34.0, 145.0)
+	var usable_height := maxf(size.y - 36.0, 1.0)
+	var heading_top := maxf(24.0, size.y * 0.17) if home else 18.0
+	var heading_height := clampf(size.y * 0.17, 60.0, 125.0) if home else 85.0
+	var title := ui["menu_title"] as Label
+	var headings := {"play": "menu_rooms_mods", "multi": "menu_multi", "credits": "menu_credits"}
+	title.text = "r00ms" if home else RoomsI18n.t(headings.get(menu_view, "menu_start"))
+	title.position = Vector2(home_margin, heading_top) if home else Vector2(0.0, heading_top)
+	title.size = Vector2(size.x - title.position.x, heading_height)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if home else HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", clampi(int(heading_height * 0.78), 44, 104) if home else 48)
+
+	for id in ["main", "play", "multi", "credits"]:
+		var view := ui["menu_view_" + id] as ScrollContainer
+		var width := minf(540.0, size.x - home_margin * 2.0) if id == "main" else minf(540.0, size.x - 56.0)
+		var x := home_margin if id == "main" else (size.x - width) * 0.5
+		var y := heading_top + heading_height + 9.0
+		view.position = Vector2(x, y)
+		view.size = Vector2(width, maxf(1.0, usable_height - y))
+
+	var mods := ui["menu_multi_modifiers"] as VBoxContainer
+	var players := ui["menu_multi_players"] as VBoxContainer
+	var subview := ui.get("menu_body_" + menu_view) as VBoxContainer
+	if narrow and menu_view in ["play", "multi"]:
+		if mods.get_parent() != subview:
+			mods.reparent(subview, false)
+		if menu_view == "multi" and players.get_parent() != subview:
+			players.reparent(subview, false)
+	else:
+		for panel in [mods, players]:
+			if panel.get_parent() != menu:
+				panel.reparent(menu, false)
+		mods.position = Vector2(48.0, 131.0)
+		players.position = Vector2(size.x - 280.0, 131.0)
+		mods.size.x = 232.0
+		players.size.x = 232.0
 
 
 func open_face_editor() -> void:
@@ -1023,16 +1041,9 @@ func _build_pause_and_panels(root: Control) -> void:
 
 	var pause_dim := ColorRect.new()
 	pause_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	pause_dim.color = Color(0.014, 0.016, 0.021, 0.76)
+	pause_dim.color = Color(0.06, 0.075, 0.09, 0.82)
 	pause_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	modal.add_child(pause_dim)
-
-	var pause_noise := ColorRect.new()
-	pause_noise.set_anchors_preset(Control.PRESET_FULL_RECT)
-	pause_noise.material = RoomsUI.make_noise_material(0.90, 1.0)
-	pause_noise.color = Color.WHITE
-	pause_noise.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	modal.add_child(pause_noise)
 
 	var m_brand := Label.new()
 	m_brand.text = "r00ms"
@@ -1077,7 +1088,7 @@ func _build_pause_and_panels(root: Control) -> void:
 	var btn_resume := Button.new()
 	btn_resume.text = "continue"
 	btn_resume.custom_minimum_size = Vector2(0, 56)
-	RoomsUI.style_link_button(btn_resume, 34)
+	RoomsUI.style_menu_action(btn_resume, 34, HORIZONTAL_ALIGNMENT_LEFT, true)
 	btn_resume.pressed.connect(func() -> void: game.call("set_state", 0)) # State.PLAYING
 	m_main_box.add_child(btn_resume)
 	ui["btn_resume"] = btn_resume
@@ -1085,7 +1096,7 @@ func _build_pause_and_panels(root: Control) -> void:
 	var btn_settings := Button.new()
 	btn_settings.text = "settings"
 	btn_settings.custom_minimum_size = Vector2(0, 46)
-	RoomsUI.style_link_button(btn_settings, 26)
+	RoomsUI.style_menu_action(btn_settings, 26, HORIZONTAL_ALIGNMENT_LEFT)
 	btn_settings.pressed.connect(func() -> void: open_settings_panel(true))
 	m_main_box.add_child(btn_settings)
 	ui["btn_pause_settings"] = btn_settings
@@ -1093,7 +1104,7 @@ func _build_pause_and_panels(root: Control) -> void:
 	var btn_pause_admin := Button.new()
 	btn_pause_admin.text = "admin panel"
 	btn_pause_admin.custom_minimum_size = Vector2(0, 46)
-	RoomsUI.style_link_button(btn_pause_admin, 26)
+	RoomsUI.style_menu_action(btn_pause_admin, 26, HORIZONTAL_ALIGNMENT_LEFT)
 	btn_pause_admin.pressed.connect(func() -> void:
 		if bool(game.call("can_use_admin")):
 			open_admin_panel(true)
@@ -1105,7 +1116,7 @@ func _build_pause_and_panels(root: Control) -> void:
 	var btn_exit := Button.new()
 	btn_exit.text = "exit"
 	btn_exit.custom_minimum_size = Vector2(0, 46)
-	RoomsUI.style_link_button(btn_exit, 26)
+	RoomsUI.style_menu_action(btn_exit, 26, HORIZONTAL_ALIGNMENT_LEFT)
 	btn_exit.pressed.connect(func() -> void: game.call("exit_to_main_menu"))
 	m_main_box.add_child(btn_exit)
 	ui["btn_pause_exit"] = btn_exit
@@ -1133,6 +1144,22 @@ func _build_pause_and_panels(root: Control) -> void:
 	m_mods_list.add_theme_color_override("font_color", Color(0.72, 0.76, 0.84, 0.85))
 	m_mods_box.add_child(m_mods_list)
 	ui["m_mods_list"] = m_mods_list
+
+	var controls_heading := Label.new()
+	controls_heading.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
+	controls_heading.add_theme_font_size_override("font_size", 22)
+	controls_heading.add_theme_color_override("font_color", RoomsUI.PAPER)
+	m_mods_box.add_child(controls_heading)
+	ui["pause_keys_heading"] = controls_heading
+	var keys := Label.new()
+	keys.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
+	keys.add_theme_font_size_override("font_size", 15)
+	keys.add_theme_constant_override("line_spacing", 8)
+	keys.add_theme_color_override("font_color", RoomsUI.MUTED)
+	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	keys.visible = not settings.mobile_controls_enabled
+	m_mods_box.add_child(keys)
+	ui["pause_keys"] = keys
 
 	_build_settings_scroll(modal)
 	_build_admin_scroll(modal)
@@ -1299,7 +1326,12 @@ func _build_settings_scroll(modal: Control) -> void:
 	var btn_restart := Button.new()
 	btn_restart.text = "начать заново (A-000)"
 	RoomsUI.style_button(btn_restart, neutral, 13)
-	btn_restart.pressed.connect(func() -> void: game.call("reset_run", -1))
+	btn_restart.pressed.connect(func() -> void:
+		if bool(game.call("can_restart_run")):
+			game.call("reset_run", -1, 0)
+		else:
+			show_toast(RoomsI18n.t("toast_host_start_only"))
+	)
 	box.add_child(btn_restart)
 	ui["btn_set_restart"] = btn_restart
 
@@ -1516,6 +1548,13 @@ func _build_admin_scroll(modal: Control) -> void:
 		game.call("set_state", 0)
 		show_toast(RoomsI18n.t("toast_a160_spawn"), 3.5)
 	, Color(0.75, 0.82, 0.95), "adm_spawn_a160")
+	add_cmd.call("Place Minka", func() -> void:
+		if not bool(game.call("place_mine_in_nearest_locker")):
+			show_toast(RoomsI18n.t("adm_mine_no_locker"), 2.5)
+			return
+		open_admin_panel(false)
+		game.call("set_state", 0)
+	, Color(0.75, 0.69, 0.61), "adm_place_mine")
 	add_cmd.call("spawn a-90", func() -> void: entities.start_a90_local(), Color(0.85, 0.88, 0.94), "adm_spawn_a90")
 	add_cmd.call("spawn a-120", func() -> void: entities.spawn_a120(), Color(0.85, 0.88, 0.94), "adm_spawn_a120")
 	add_cmd.call("tp to next door", func() -> void:
@@ -1692,26 +1731,29 @@ func _build_architect_and_spectate(root: Control) -> void:
 	arch_overlay.add_child(btn_arch_revive)
 	ui["btn_arch_revive"] = btn_arch_revive
 
-	var arch_restart := Label.new()
-	arch_restart.text = "> [R] НАЧАТЬ ЗАНОВО"
+	var arch_restart := Button.new()
 	arch_restart.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	arch_restart.offset_left = -200
-	arch_restart.offset_top = -56
-	arch_restart.offset_right = 200
+	arch_restart.offset_left = -158
+	arch_restart.offset_top = -62
+	arch_restart.offset_right = 158
 	arch_restart.offset_bottom = -22
-	arch_restart.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	arch_restart.add_theme_font_override("font", mono_f)
-	arch_restart.add_theme_font_size_override("font_size", 17)
-	arch_restart.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.96))
-	arch_restart.mouse_filter = Control.MOUSE_FILTER_STOP
-	arch_restart.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	RoomsUI.style_menu_action(arch_restart, 17, HORIZONTAL_ALIGNMENT_CENTER)
 	arch_restart.visible = false
-	arch_restart.gui_input.connect(func(ev: InputEvent) -> void:
-		if (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
-			game.call("reset_run", -1)
-	)
+	arch_restart.pressed.connect(func() -> void: game.call("restart_from_checkpoint"))
 	arch_overlay.add_child(arch_restart)
 	ui["arch_restart_hint"] = arch_restart
+
+	var next_line := Button.new()
+	next_line.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	next_line.offset_left = 176
+	next_line.offset_top = -62
+	next_line.offset_right = 326
+	next_line.offset_bottom = -22
+	RoomsUI.style_menu_action(next_line, 17, HORIZONTAL_ALIGNMENT_CENTER, true)
+	next_line.hide()
+	next_line.pressed.connect(func() -> void: game.call("advance_architect_dialogue"))
+	arch_overlay.add_child(next_line)
+	ui["btn_arch_next"] = next_line
 
 	# Spectate bar
 	var spec_bar := Control.new()
@@ -1857,7 +1899,7 @@ func _build_mobile_ui(hud_group: Control) -> void:
 	btn_mic.visible = false
 	ui["m_btn_mic"] = btn_mic
 
-	var btn_light := _make_ring_btn(mg, Color(1.0, 1.0, 1.0, 0.96), 7.5, -24, -22, 126)
+	var btn_light := _make_ring_btn(mg, Color(1.0, 1.0, 1.0, 0.96), 7.5, -24, -22, 140)
 	btn_light.button_down.connect(func() -> void:
 		if player_ctrl.active_tool == 1:
 			player_ctrl.mobile_gummy_held = true
@@ -1870,35 +1912,29 @@ func _build_mobile_ui(hud_group: Control) -> void:
 	btn_light.button_up.connect(func() -> void: player_ctrl.mobile_gummy_held = false)
 	ui["m_btn_light"] = btn_light
 
-	var btn_sprint := _make_ring_btn(mg, Color(0.14, 0.44, 1.0, 0.98), 6.0, -22, -162, 68)
+	var btn_sprint := _make_ring_btn(mg, Color(0.14, 0.44, 1.0, 0.98), 6.0, -22, -180, 78)
 	btn_sprint.button_down.connect(func() -> void: player_ctrl.mobile_sprint_held = true)
 	btn_sprint.button_up.connect(func() -> void: player_ctrl.mobile_sprint_held = false)
 	ui["m_btn_sprint"] = btn_sprint
 
-	var btn_reload := _make_ring_btn(mg, Color(1.0, 0.82, 0.25, 0.95), 4.5, -168, -124, 54, Control.PRESET_BOTTOM_RIGHT, "R")
+	var btn_reload := _make_ring_btn(mg, Color(1.0, 0.82, 0.25, 0.95), 4.5, -184, -133, 62, Control.PRESET_BOTTOM_RIGHT, "R")
 	btn_reload.pressed.connect(func() -> void: player_ctrl.try_reload_flashlight(self))
 	btn_reload.visible = false
 	ui["m_btn_reload"] = btn_reload
 
-	var btn_gummy := _make_ring_btn(mg, Color(0.24, 0.98, 0.48, 0.95), 5.5, -168, -42, 68)
-	btn_gummy.button_down.connect(func() -> void:
-		if player_ctrl.has_gummy:
-			if player_ctrl.active_tool != 1:
-				player_ctrl.active_tool = 1
-				audio.play_flashlight_click()
-			else:
-				player_ctrl.mobile_gummy_held = true
-				player_ctrl.try_shake_gummy()
+	var btn_gummy := _make_ring_btn(mg, Color(0.24, 0.98, 0.48, 0.95), 5.5, -184, -42, 78, Control.PRESET_BOTTOM_RIGHT, "1 / 2")
+	btn_gummy.pressed.connect(func() -> void:
+		if player_ctrl.has_gummy and not player_ctrl.is_action_locked():
+			player_ctrl.set_active_tool(1 - player_ctrl.active_tool)
 	)
-	btn_gummy.button_up.connect(func() -> void: player_ctrl.mobile_gummy_held = false)
 	btn_gummy.visible = false
 	ui["m_btn_gummy"] = btn_gummy
 
-	var btn_fwd := _make_ring_btn(mg, Color(0.32, 0.98, 0.58, 0.95), 5.5, -26, -158, 72, Control.PRESET_BOTTOM_RIGHT, "W")
+	var btn_fwd := _make_ring_btn(mg, Color(0.32, 0.98, 0.58, 0.95), 5.5, -26, -178, 82, Control.PRESET_BOTTOM_RIGHT, "W")
 	btn_fwd.pressed.connect(func() -> void: player_ctrl.exit_locker(false, entities))
 	ui["m_btn_exit_fwd"] = btn_fwd
 
-	var btn_back := _make_ring_btn(mg, Color(1.0, 0.68, 0.24, 0.95), 5.5, -26, -26, 72, Control.PRESET_BOTTOM_RIGHT, "S")
+	var btn_back := _make_ring_btn(mg, Color(1.0, 0.68, 0.24, 0.95), 5.5, -26, -26, 82, Control.PRESET_BOTTOM_RIGHT, "S")
 	btn_back.pressed.connect(func() -> void: player_ctrl.exit_locker(true, entities))
 	ui["m_btn_exit_back"] = btn_back
 
@@ -1990,44 +2026,19 @@ func _build_startup_splash(root: Control) -> void:
 	box.add_child(d_hint)
 	ui["disc_hint"] = d_hint
 
-	# Title logo revealed smoothly right after accepting the disclaimer
-	var lbl := Label.new()
-	lbl.text = "r00ms"
-	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
-	lbl.add_theme_font_size_override("font_size", 96)
-	lbl.modulate.a = 0.0
-	lbl.visible = false
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	splash.add_child(lbl)
-
-	# Animate disclaimer card entrance
-	card.modulate.a = 0.0
-	var tw_in := create_tween()
-	tw_in.tween_property(card, "modulate:a", 1.0, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-
 	disclaimer_active = true
 	var dismiss := func() -> void:
 		if not disclaimer_active:
 			return
 		disclaimer_active = false
-		btn_lang_disc.visible = false
-		var tw := create_tween()
-		tw.tween_property(center, "modulate:a", 0.0, 0.25)
-		tw.tween_callback(func() -> void:
-			center.visible = false
-			lbl.visible = true
-			lbl.modulate.a = 0.0
-		)
-		tw.tween_property(lbl, "modulate:a", 1.0, 0.55).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tw.tween_interval(0.35)
-		tw.tween_property(splash, "modulate:a", 0.0, 0.65)
-		tw.tween_callback(func() -> void:
-			splash.visible = false
-			splash.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		)
+		splash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn_cont.disabled = true
+		btn_lang_disc.hide()
+		var fade := create_tween()
+		fade.tween_property(splash, "modulate:a", 0.0, 0.28)
+		fade.tween_callback(splash.hide)
+		_focus_menu_action.call_deferred(menu_view)
 
 	_disclaimer_dismiss_cb = dismiss
 	btn_cont.pressed.connect(dismiss)
@@ -2077,6 +2088,8 @@ func apply_localization() -> void:
 
 	# Main menu
 	set_txt.call("m_btn_start", "menu_start")
+	set_txt.call("m_btn_home_multi", "menu_multi")
+	set_txt.call("m_btn_home_options", "menu_rooms_mods")
 	set_txt.call("m_btn_face", "menu_dummi_face")
 	set_txt.call("m_btn_credits", "menu_credits")
 	set_txt.call("m_btn_settings", "menu_settings")
@@ -2134,12 +2147,15 @@ func apply_localization() -> void:
 	set_txt.call("adm_title", "adm_title")
 	set_txt.call("adm_sub", "adm_sub")
 	set_txt.call("btn_adm_back", "menu_back_arrow")
-	for lk in ["adm_revive", "adm_kill", "adm_heal", "adm_gummy", "adm_bats5", "adm_skip5", "adm_skip10", "adm_despawn", "adm_blackout", "adm_revive_all", "adm_spawn_a60", "adm_spawn_a60p", "adm_spawn_a075", "adm_spawn_a085", "adm_spawn_a160", "adm_spawn_a90", "adm_spawn_a120", "adm_tp_door", "adm_refill", "adm_grant_all"]:
+	for lk in ["adm_revive", "adm_kill", "adm_heal", "adm_gummy", "adm_bats5", "adm_skip5", "adm_skip10", "adm_despawn", "adm_blackout", "adm_revive_all", "adm_spawn_a60", "adm_spawn_a60p", "adm_spawn_a075", "adm_spawn_a085", "adm_spawn_a160", "adm_place_mine", "adm_spawn_a90", "adm_spawn_a120", "adm_tp_door", "adm_refill", "adm_grant_all"]:
 		set_txt.call("adm_cmd_" + lk, lk)
 
 	# Architect & Spectate & Chat
 	set_txt.call("btn_stat_spectate", "spec_btn")
-	set_txt.call("arch_restart_hint", "arch_restart")
+	set_txt.call("arch_restart_hint", "arch_restart", [int(game.get("checkpoint_room"))])
+	set_txt.call("btn_arch_next", "arch_next")
+	set_txt.call("pause_keys", "pause_controls")
+	set_txt.call("pause_keys_heading", "pause_controls_heading")
 	set_txt.call("b_sp_p", "spec_prev")
 	set_txt.call("b_sp_n", "spec_next")
 	set_txt.call("b_sp_r", "spec_restart")
@@ -2263,9 +2279,10 @@ func set_menu_view(view: String, fade: bool = true) -> void:
 		if c != null:
 			c.visible = (String(k) == view)
 	var cur := views.get(view) as Control
-	if cur != null and fade:
-		cur.modulate.a = 0.0
-		create_tween().tween_property(cur, "modulate:a", 1.0, 0.20)
+	if cur != null:
+		cur.modulate.a = 0.0 if fade else 1.0
+		if fade:
+			create_tween().tween_property(cur, "modulate:a", 1.0, 0.16)
 
 	var is_multi := (view == "multi")
 	var show_mods := (view == "multi" or view == "play")
@@ -2275,6 +2292,12 @@ func set_menu_view(view: String, fade: bool = true) -> void:
 		(ui["menu_multi_modifiers"] as Control).visible = show_mods
 	if ui.has("menu_multi_players"):
 		(ui["menu_multi_players"] as Control).visible = is_multi
+	if ui.has("menu_bg"):
+		var background := ui["menu_bg"] as ColorRect
+		(background.material as ShaderMaterial).set_shader_parameter("front", view == "main")
+		_layout_main_menu()
+		if not disclaimer_active:
+			_focus_menu_action.call_deferred(view)
 	if net != null:
 		if is_multi:
 			net.start_lan_discovery()
@@ -2292,11 +2315,24 @@ func set_menu_view(view: String, fade: bool = true) -> void:
 			net.stop_lan_discovery()
 
 
+func _focus_menu_action(view: String) -> void:
+	if view != menu_view or disclaimer_active:
+		return
+	var focus_keys := {"main": "m_btn_start", "play": "m_btn_solo", "multi": "m_btn_steam_inv", "credits": "m_btn_cred_back"}
+	var button := ui.get(focus_keys.get(view, "")) as Button
+	if view == "multi" and (button == null or not button.is_visible_in_tree()):
+		button = ui.get("m_btn_lan_host") as Button
+	if button != null and button.is_visible_in_tree() and not button.disabled:
+		button.grab_focus()
+
+
 func update_checkpoint_ui() -> void:
 	var cur_room: int = settings.selected_start_room if settings != null else 0
 	var max_unlocked: int = settings.max_checkpoint_unlocked if settings != null else 0
 	if ui.has("cp_hdr"):
-		(ui["cp_hdr"] as Label).text = RoomsI18n.t("menu_checkpoint", [cur_room]).to_lower()
+		(ui["cp_hdr"] as Label).text = RoomsI18n.t("menu_checkpoint", [cur_room])
+	if ui.has("menu_home_checkpoint"):
+		(ui["menu_home_checkpoint"] as Label).text = RoomsI18n.t("menu_checkpoint", [cur_room])
 	for cp_room: int in [0, 50, 100, 150, 200, 250]:
 		var key := "cp_slot_%d" % cp_room
 		if not ui.has(key):
@@ -2341,10 +2377,14 @@ func update_menu_modifiers_ui() -> void:
 		var m_name := RoomsI18n.t("mod_" + k)
 		b.set_meta("mod_name", m_name)
 		b.text = ("[X] " if active else "[ ] ") + m_name
-		b.add_theme_color_override("font_color", Color(0.28, 1.0, 0.42) if active else Color(0.72, 0.76, 0.82))
+		b.add_theme_color_override("font_color", RoomsUI.LAMP if active else RoomsUI.MUTED)
 
 
 func update_pause_modifiers_ui() -> void:
+	var keys := ui.get("pause_keys") as Label
+	if keys != null:
+		keys.visible = not settings.mobile_controls_enabled
+		(ui["pause_keys_heading"] as Label).visible = keys.visible
 	if ui.has("btn_pause_admin"):
 		(ui["btn_pause_admin"] as Control).visible = bool(game.call("can_use_admin"))
 	var lbl := ui.get("m_mods_list") as Label
@@ -2355,7 +2395,17 @@ func update_pause_modifiers_ui() -> void:
 	for k in ["admin_panel", "wet_floor", "bad_time", "make_haste", "lights_out", "sprint_fatigue"]:
 		if bool(mods.get(k, false)):
 			lines.append("• " + RoomsI18n.t("mod_" + k))
-	lbl.text = RoomsI18n.t("mod_none") if lines.is_empty() else "\n".join(lines)
+	lbl.text = "\n".join(lines)
+	lbl.visible = not lines.is_empty()
+	(ui["m_mods_hdr"] as Label).visible = lbl.visible
+
+
+func architect_action_at(position: Vector2) -> bool:
+	for key in ["arch_restart_hint", "btn_arch_next", "btn_arch_revive", "btn_stat_revive", "btn_stat_spectate"]:
+		var button := get_node_ref(key) as Button
+		if button != null and button.is_visible_in_tree() and not button.disabled and button.get_global_rect().has_point(position):
+			return true
+	return false
 
 
 func update_admin_buttons_ui() -> void:
@@ -2501,17 +2551,6 @@ func update_playing_hud(delta: float, hp: int, haste_timer: float, active_modifi
 		if dmg.color.a <= 0.004:
 			dmg.visible = false
 
-	var toast_ctrl := ui["toast"] as Control
-	if toast_timer > 0.0:
-		toast_timer = maxf(toast_timer - delta, 0.0)
-	var want_toast := toast_timer > 0.45
-	if want_toast or toast_alpha > 0.01:
-		var rate := 8.5 if want_toast else 5.2
-		toast_alpha = lerpf(toast_alpha, 1.0 if want_toast else 0.0, clampf(1.0 - exp(-rate * delta), 0.0, 1.0))
-		toast_ctrl.modulate.a = toast_alpha
-		toast_ctrl.offset_top = lerpf(-142.0, -158.0, toast_alpha)
-		toast_ctrl.visible = (toast_alpha > 0.01 or toast_timer > 0.0)
-
 	# Optimized vitals shader updates (zero per-frame array allocations, dirty-checked)
 	var vitals_rect := ui["vitals_rect"] as ColorRect
 	var vitals_mat := ui["vitals_mat"] as ShaderMaterial
@@ -2546,54 +2585,47 @@ func update_playing_hud(delta: float, hp: int, haste_timer: float, active_modifi
 	elif haste_lbl.visible:
 		haste_lbl.visible = false
 
-	# Reticle (no text prompts)
-	var prompt := ui["prompt_lbl"] as Label
-	if prompt != null:
-		prompt.visible = false
-		prompt.modulate.a = 0.0
-	var vp_center := get_viewport().get_visible_rect().size * 0.5
-	var cam: Camera3D = player_ctrl.cam
-
-	if player_ctrl.is_hiding:
-		interact_ctrl.smart_reticle_target = {}
-		if reticle_ring != null:
-			reticle_ring.visible = false
-	else:
-		var interact_tgt := {} if player_ctrl.is_action_locked() else interact_ctrl.find_smart_reticle_target()
-		interact_ctrl.smart_reticle_target = interact_tgt
-		var yaw_lag: float = wrapf(player_ctrl.target_yaw - player_ctrl.yaw, -PI, PI)
-		var pitch_lag: float = player_ctrl.target_pitch - player_ctrl.pitch
-		var desired_lag := Vector2(clampf(yaw_lag * 360.0, -48.0, 48.0), clampf(pitch_lag * 300.0, -36.0, 36.0))
-		reticle_lag_offset = reticle_lag_offset.lerp(desired_lag, clampf(1.0 - exp(-12.5 * delta), 0.0, 1.0))
-
-		var tgt_r := 6.5
-		var tgt_stroke := 1.9
-		var tgt_pos := vp_center + reticle_lag_offset
-		if not interact_tgt.is_empty():
-			tgt_r = 19.5
-			tgt_stroke = 2.8
-			if interact_tgt.has("world_pos"):
-				var wp: Vector3 = interact_tgt["world_pos"]
-				if not cam.is_position_behind(wp):
-					tgt_pos = cam.unproject_position(wp)
-
-		if reticle_ring != null:
-			reticle_ring.visible = true
+	if reticle_ring != null:
+		reticle_ring.visible = not player_ctrl.is_hiding
+		if reticle_ring.visible:
+			var vp_center := get_viewport().get_visible_rect().size * 0.5
+			var yaw_lag := wrapf(player_ctrl.target_yaw - player_ctrl.yaw, -PI, PI)
+			var pitch_lag := player_ctrl.target_pitch - player_ctrl.pitch
+			var desired_lag := Vector2(clampf(yaw_lag * 220.0, -25.0, 25.0), clampf(pitch_lag * 180.0, -20.0, 20.0))
+			reticle_lag_offset = reticle_lag_offset.lerp(desired_lag, 1.0 - exp(-12.5 * delta))
+			var target := {} if chat_open else interact_ctrl.find_smart_reticle_target()
+			var focused: bool = not target.is_empty() and target.get("type") != "door"
+			var desired_pos := vp_center + reticle_lag_offset
+			var camera := player_ctrl.cam
+			if focused and target.has("world_pos"):
+				var world_pos: Vector3 = target["world_pos"]
+				if not camera.is_position_behind(world_pos):
+					desired_pos = camera.unproject_position(world_pos)
+			var weight := 1.0 - exp(-12.0 * delta)
 			if reticle_screen_pos == Vector2.ZERO:
-				reticle_screen_pos = tgt_pos
-			reticle_screen_pos = reticle_screen_pos.lerp(tgt_pos, clampf(1.0 - exp(-10.5 * delta), 0.0, 1.0))
-			var prev_r := reticle_radius
-			reticle_radius = lerpf(reticle_radius, tgt_r, clampf(1.0 - exp(-12.0 * delta), 0.0, 1.0))
-			reticle_ring.ring_radius = reticle_radius
-			reticle_ring.stroke_width = lerpf(reticle_ring.stroke_width, tgt_stroke, clampf(1.0 - exp(-12.0 * delta), 0.0, 1.0))
+				reticle_screen_pos = desired_pos
+			reticle_screen_pos = reticle_screen_pos.lerp(desired_pos, weight)
+			reticle_ring.ring_radius = lerpf(reticle_ring.ring_radius, 14.0 if focused else 6.5, weight)
+			reticle_ring.stroke_width = lerpf(reticle_ring.stroke_width, 2.3 if focused else 1.9, weight)
 			reticle_ring.position = reticle_screen_pos - reticle_ring.size * 0.5
-			if absf(reticle_radius - prev_r) > 0.02:
-				reticle_ring.queue_redraw()
+			reticle_ring.queue_redraw()
 
 	if ui.has("voice_indicator"):
 		(ui["voice_indicator"] as Control).visible = (net != null and net.is_online() and net.voice_talking)
 
 	_update_mobile_ui()
+
+
+func _process(delta: float) -> void:
+	var toast_ctrl := ui.get("toast") as Control
+	if toast_ctrl == null or (toast_timer <= 0.0 and not toast_ctrl.visible):
+		return
+	toast_timer = maxf(toast_timer - delta, 0.0)
+	var want_toast := toast_timer > 0.32
+	var rate := 11.0 if want_toast else 9.0
+	toast_alpha = lerpf(toast_alpha, 1.0 if want_toast else 0.0, 1.0 - exp(-rate * delta))
+	toast_ctrl.modulate.a = toast_alpha
+	toast_ctrl.visible = toast_alpha > 0.01 or want_toast
 
 
 func _update_mobile_ui() -> void:
@@ -2607,6 +2639,9 @@ func _update_mobile_ui() -> void:
 	var b_light := ui["m_btn_light"] as RoomsUI.RingButton
 	var b_gummy := ui["m_btn_gummy"] as RoomsUI.RingButton
 	var b_reload := ui["m_btn_reload"] as Control
+	var light_right := -130.0 if player_ctrl.is_hiding else -24.0
+	b_light.offset_left = light_right - 140.0
+	b_light.offset_right = light_right
 	if player_ctrl.is_hiding:
 		b_light.visible = (player_ctrl.active_tool == 1)
 		b_sprint.visible = false
@@ -2619,5 +2654,5 @@ func _update_mobile_ui() -> void:
 		b_back.visible = false
 		b_light.visible = true
 		b_sprint.visible = true
-		b_gummy.visible = false
+		b_gummy.visible = player_ctrl.has_gummy
 		b_reload.visible = (player_ctrl.active_tool == 0 and player_ctrl.batteries >= 2 and player_ctrl.std_battery < 149.9)
