@@ -194,6 +194,7 @@ const DICT: Dictionary = {
 	"pause_room": {"ru": "Пауза  A-%03d", "en": "Paused  A-%03d"},
 	"pause_controls": {"ru": "WASD   Движение\nShift   Бег\nE   Действие\nПКМ   Фонарь\nR   Перезарядить фонарь", "en": "WASD   Move\nShift   Sprint\nE   Interact\nRight click   Flashlight\nR   Reload batteries"},
 	"pause_controls_heading": {"ru": "Управление", "en": "Controls"},
+	"arch_cause": {"ru": "Причина: %s  |  Смертей: #%d  |  Рекорд: A-%03d", "en": "Cause: %s  |  Deaths: #%d  |  Best: A-%03d"},
 	"arch_meta": {"ru": "СУЩНОСТЬ: %s  |  СМЕРТЕЙ: #%d  |  РЕКОРД: A-%03d", "en": "ENTITY: %s  |  DEATHS: #%d  |  BEST: A-%03d"},
 	"arch_line": {"ru": "СТРОКА %02d / %02d", "en": "LINE %02d / %02d"},
 	"arch_report": {

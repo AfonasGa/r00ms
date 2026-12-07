@@ -22,6 +22,7 @@ on:
 env:
   GODOT_VERSION: "4.7.2"
   GODOT_TAG: "4.7.2-stable"
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v26.12.7' }}
   TEMPLATES_VER: "4.7.2.stable"
 
 jobs:
@@ -224,7 +225,7 @@ jobs:
   build-desktop:
     name: Build Windows and Linux
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release r00ms v26.12.7 refresh'))
     steps:
       - uses: actions/checkout@v4
       - name: Install Godot and templates
@@ -250,8 +251,8 @@ jobs:
           test -s build/desktop/windows/r00ms.exe
           test -s build/desktop/linux/r00ms.x86_64
           chmod +x build/desktop/linux/r00ms.x86_64
-          (cd build/desktop/windows && zip -qr "../out/r00ms-${GITHUB_REF_NAME}-windows-x86_64.zip" .)
-          (cd build/desktop/linux && zip -qr "../out/r00ms-${GITHUB_REF_NAME}-linux-x86_64.zip" .)
+          (cd build/desktop/windows && zip -qr "../out/r00ms-${RELEASE_TAG}-windows-x86_64.zip" .)
+          (cd build/desktop/linux && zip -qr "../out/r00ms-${RELEASE_TAG}-linux-x86_64.zip" .)
       - uses: actions/upload-artifact@v4
         with:
           name: r00ms-desktop
@@ -261,7 +262,7 @@ jobs:
   publish-release:
     name: Publish GitHub release
     needs: [build-desktop, build-android, build-ios]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: ${{ !cancelled() && needs.build-desktop.result == 'success' && needs.build-android.result == 'success' && (startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release r00ms v26.12.7 refresh'))) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -272,12 +273,13 @@ jobs:
       - name: Publish builds
         uses: softprops/action-gh-release@v2
         with:
-          name: r00ms ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: r00ms ${{ env.RELEASE_TAG }}
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
+          generate_release_notes: ${{ github.ref_type == 'tag' }}
           fail_on_unmatched_files: true
           files: |
-            release/r00ms-${{ github.ref_name }}-windows-x86_64.zip
-            release/r00ms-${{ github.ref_name }}-linux-x86_64.zip
+            release/r00ms-${{ env.RELEASE_TAG }}-windows-x86_64.zip
+            release/r00ms-${{ env.RELEASE_TAG }}-linux-x86_64.zip
             release/r00ms.apk
-            release/r00ms-iOS-unsigned.ipa
+            ${{ needs.build-ios.result == 'success' && 'release/r00ms-iOS-unsigned.ipa' || '' }}

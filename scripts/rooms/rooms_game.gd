@@ -1022,7 +1022,7 @@ func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {})
 	sp.text = ""
 	sp.add_theme_color_override("font_color", Color.WHITE)
 	sp.visible = true
-	(ui_mgr.get_node_ref("arch_meta") as Label).text = RoomsI18n.t("arch_meta", [cause, int(seq["deaths_total"]), architect.best_room])
+	(ui_mgr.get_node_ref("arch_meta") as Label).text = RoomsI18n.t("arch_cause" if _overdose_death else "arch_meta", [cause, int(seq["deaths_total"]), architect.best_room])
 	(ui_mgr.get_node_ref("arch_meta") as Control).visible = true
 	(ui_mgr.get_node_ref("arch_page") as Label).text = RoomsI18n.t("arch_line", [1, maxi(_arch_lines.size(), 1)])
 	(ui_mgr.get_node_ref("arch_page") as Control).visible = true
@@ -1843,10 +1843,10 @@ func _input(event: InputEvent) -> void:
 				player_ctrl.exit_locker(false, entity_dir)
 			elif player_ctrl.is_hiding and ke.keycode == KEY_S:
 				player_ctrl.exit_locker(true, entity_dir)
-			elif not player_ctrl.is_hiding and ke.keycode in [KEY_1, KEY_2]:
-				player_ctrl.set_active_tool(1 if ke.keycode == KEY_2 else 0)
-			elif ke.keycode in [KEY_3, KEY_4, KEY_5]:
-				ui_mgr.use_inventory(int(ke.keycode) - KEY_3)
+			elif not player_ctrl.is_hiding and ke.keycode == KEY_Q:
+				player_ctrl.set_active_tool(1 - player_ctrl.active_tool)
+			elif ke.keycode in [KEY_1, KEY_2, KEY_3]:
+				ui_mgr.use_inventory(int(ke.keycode) - KEY_1)
 				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_R:
 				player_ctrl.try_reload_flashlight(ui_mgr)

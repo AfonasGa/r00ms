@@ -38,7 +38,7 @@ static func get_entity_art_bbcode(_cause: String) -> String:
 	return ""
 
 
-func build_death_sequence(cause: String, room_num: int, username: String = "Player", _ctx: Dictionary = {}) -> Dictionary:
+func build_death_sequence(cause: String, room_num: int, username: String = "Player", ctx: Dictionary = {}) -> Dictionary:
 	deaths_total += 1
 	record_progress(room_num)
 
@@ -52,7 +52,22 @@ func build_death_sequence(cause: String, room_num: int, username: String = "Play
 	var title := ("АРХИТЕКТОР  •  КОМНАТА A-%03d" if is_ru else "ARCHITECT  •  ROOM A-%03d") % room_num
 	var u_name := username if username != "" else "Player"
 
-	if cause == "A-120":
+	if bool(ctx.get("adrenaline_overdose", false)):
+		accent = Color("#d7aebc")
+		summary = "Передозировка адреналином." if is_ru else "Adrenaline overdose."
+		if is_ru:
+			lines = [
+				"Вечный сон.",
+				"Ты сделал второй укол, пока действовал первый.",
+				"В следующий раз дождись, пока таймер погаснет.",
+			]
+		else:
+			lines = [
+				"Eternal sleep.",
+				"You took a second dose before the first wore off.",
+				"Next time, wait for the timer to disappear.",
+			]
+	elif cause == "A-120":
 		if is_ru:
 			summary = "Услышав громкий стук и волнообразные помехи, прячься в шкаф и пережди до 3 отскоков!"
 			if cause_count == 1 and deaths_total == 1:
@@ -136,7 +151,7 @@ func build_death_sequence(cause: String, room_num: int, username: String = "Play
 			lines = ["There was a ticking sound in the locker. Listen before you get in.", "If a blast knocks you down, press when the dot reaches the green section."]
 
 	elif cause == "A-075":
-		var gummy := bool(_ctx.get("using_gummy", false))
+		var gummy := bool(ctx.get("using_gummy", false))
 		if is_ru:
 			summary = "Замри, прикрой линзу трясосвета и отвернись." if gummy else "Замри, погаси фонарь и отвернись."
 			lines.append("Услышишь, как взводится Затвор, остановись. Когда объектив откроется, он заметит шаги.")

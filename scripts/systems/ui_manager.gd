@@ -49,9 +49,8 @@ var joy_ring: Panel = null
 var joy_knob: Panel = null
 var mobile_btns: Array[Control] = []
 var inventory_slots: Array[Button] = []
-var _inventory_empty: StyleBoxFlat
-var _inventory_occupied: StyleBoxFlat
-var _adrenaline_status: Label
+var _inventory_glass: Array[ShaderMaterial] = []
+var _adrenaline_fx: ColorRect
 
 # Cached shader uniform values to avoid redundant GPU uploads every physics tick
 var _last_vitals: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0)
@@ -258,6 +257,9 @@ func hide_locker_mask() -> void:
 
 
 func clear_all_vignettes() -> void:
+	if _adrenaline_fx != null:
+		_adrenaline_fx.modulate.a = 0.0
+		_adrenaline_fx.hide()
 	if ui.has("vitals_mat"):
 		var vmat := ui["vitals_mat"] as ShaderMaterial
 		for k in ["hp_loss", "stam_loss", "exhausted_amt", "darkness_amt"]:
@@ -361,6 +363,27 @@ void fragment() {
 	cinema_fx.visible = true
 	root.add_child(cinema_fx)
 	ui["cinema_fx"] = cinema_fx
+
+	var adrenaline_shader := Shader.new()
+	adrenaline_shader.code = """shader_type canvas_item;
+varying float strength;
+void vertex() {
+	strength = COLOR.a;
+}
+void fragment() {
+	float edge = smoothstep(0.35, 1.27, length(UV * 2.0 - 1.0));
+	float pulse = 0.88 + 0.12 * sin(TIME * 6.0);
+	COLOR = vec4(vec3(0.67, 0.38, 0.17), strength * edge * pulse);
+}"""
+	var adrenaline_material := ShaderMaterial.new()
+	adrenaline_material.shader = adrenaline_shader
+	_adrenaline_fx = ColorRect.new()
+	_adrenaline_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_adrenaline_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_adrenaline_fx.material = adrenaline_material
+	_adrenaline_fx.modulate.a = 0.0
+	_adrenaline_fx.hide()
+	root.add_child(_adrenaline_fx)
 
 	var locker_mask := ColorRect.new()
 	locker_mask.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -625,43 +648,42 @@ func _build_toast(root: Control) -> void:
 func _build_inventory(hud_group: Control) -> void:
 	var slots := HBoxContainer.new()
 	slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	slots.add_theme_constant_override("separation", 6)
+	slots.add_theme_constant_override("separation", 10)
 	hud_group.add_child(slots)
 	slots.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	slots.offset_left = -165
-	slots.offset_right = 165
-	slots.offset_top = -55
-	slots.offset_bottom = -13
-	_inventory_empty = StyleBoxFlat.new()
-	_inventory_empty.bg_color = Color("#181f2bdb")
-	_inventory_empty.border_color = Color("#465367")
-	_inventory_empty.set_border_width_all(1)
-	_inventory_empty.set_corner_radius_all(3)
-	_inventory_occupied = _inventory_empty.duplicate() as StyleBoxFlat
-	_inventory_occupied.bg_color = Color("#223341ed")
-	_inventory_occupied.border_color = Color("#a6c8c8")
-	_inventory_occupied.border_width_bottom = 3
-	_adrenaline_status = Label.new()
-	_adrenaline_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_adrenaline_status.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
-	_adrenaline_status.add_theme_font_size_override("font_size", 12)
-	_adrenaline_status.add_theme_color_override("font_color", Color("#e9cfaf"))
-	_adrenaline_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_group.add_child(_adrenaline_status)
-	_adrenaline_status.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_adrenaline_status.offset_left = -155
-	_adrenaline_status.offset_right = 155
-	_adrenaline_status.offset_top = -76
-	_adrenaline_status.offset_bottom = -57
-	for i in range(player_ctrl.inventory.size()):
+	slots.offset_left = -103
+	slots.offset_right = 103
+	slots.offset_top = -79
+	slots.offset_bottom = -17
+	var bare := StyleBoxEmpty.new()
+	for i in range(3):
 		var slot := Button.new()
-		slot.custom_minimum_size = Vector2(106, 42)
-		slot.clip_text = true
+		slot.custom_minimum_size = Vector2(62, 62)
 		slot.focus_mode = Control.FOCUS_NONE
-		RoomsUI.style_button(slot, Color("#a6c8c8"), 13)
-		slot.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
+		for style in ["normal", "hover", "pressed", "disabled", "focus"]:
+			slot.add_theme_stylebox_override(style, bare)
 		slot.pressed.connect(func() -> void: use_inventory(i))
 		slots.add_child(slot)
+
+		var glass := ColorRect.new()
+		glass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://scripts/ui/inventory_glass.gdshader")
+		glass.material = material
+		slot.add_child(glass)
+		glass.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+		var key := Label.new()
+		key.text = str(i + 1)
+		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		key.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
+		key.add_theme_font_size_override("font_size", 11)
+		key.add_theme_color_override("font_color", Color("#d0d6df"))
+		slot.add_child(key)
+		key.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+		key.offset_top = 9
+		_inventory_glass.append(material)
 		inventory_slots.append(slot)
 	refresh_inventory()
 
@@ -669,7 +691,8 @@ func _build_inventory(hud_group: Control) -> void:
 func inventory_slot_at(point: Vector2) -> int:
 	for i in range(inventory_slots.size()):
 		var slot := inventory_slots[i]
-		if slot.is_visible_in_tree() and slot.get_global_rect().has_point(point):
+		var rect := slot.get_global_rect()
+		if slot.is_visible_in_tree() and point.distance_to(rect.get_center()) <= rect.size.x * 0.5:
 			return i
 	return -1
 
@@ -685,33 +708,9 @@ func refresh_inventory() -> void:
 	for i in range(inventory_slots.size()):
 		var slot := inventory_slots[i]
 		var item := player_ctrl.inventory[i]
-		var surface := _inventory_empty if item.is_empty() else _inventory_occupied
-		slot.add_theme_stylebox_override("normal", surface)
-		slot.add_theme_stylebox_override("disabled", surface)
+		_inventory_glass[i].set_shader_parameter("occupied", 0.0 if item.is_empty() else 1.0)
 		slot.disabled = item.is_empty()
-		var text := "%d" % (i + 3) if item.is_empty() else "%d\n%s" % [i + 3, RoomsI18n.t("item_" + item).get_slice(" (", 0)]
-		if slot.text != text:
-			slot.text = text
-			slot.tooltip_text = "" if item.is_empty() else RoomsI18n.t("item_" + item)
-
-
-func update_adrenaline_status() -> void:
-	var remaining := player_ctrl.adrenaline_time
-	_adrenaline_status.visible = remaining > 0.0
-	if remaining <= 0.0:
-		return
-	var ru := RoomsI18n.lang == "ru"
-	var message := "Опасно повторять" if ru else "Do not repeat"
-	var seconds := remaining
-	if remaining > 50.0:
-		message = "Ускорение" if ru else "Boost"
-		seconds -= 50.0
-	elif remaining > 40.0:
-		message = "Бег недоступен" if ru else "Sprint unavailable"
-		seconds -= 40.0
-	var text := "%s  %d %s" % [message, ceili(seconds), "с" if ru else "s"]
-	if text != _adrenaline_status.text:
-		_adrenaline_status.text = text
+		slot.tooltip_text = "" if item.is_empty() else RoomsI18n.t("item_" + item)
 
 
 func _build_haste_indicator(hud_group: Control) -> void:
@@ -2797,7 +2796,14 @@ func chat_set_readonly(ro: bool) -> void:
 
 
 func update_playing_hud(delta: float, hp: int, haste_timer: float, active_modifiers: Dictionary) -> void:
-	update_adrenaline_status()
+	var adrenaline := player_ctrl.adrenaline_time
+	var adrenaline_alpha := 0.0
+	if adrenaline > 50.0:
+		adrenaline_alpha = 0.20
+	elif adrenaline > 40.0:
+		adrenaline_alpha = 0.09
+	_adrenaline_fx.modulate.a = move_toward(_adrenaline_fx.modulate.a, adrenaline_alpha, delta * 0.5)
+	_adrenaline_fx.visible = _adrenaline_fx.modulate.a > 0.001
 	var dmg := ui["dmg_flash"] as ColorRect
 	if dmg.visible:
 		dmg.color.a = maxf(dmg.color.a - delta * 1.4, 0.0)
