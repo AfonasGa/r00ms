@@ -1,0 +1,54 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="3"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(2.9, 1.32, 0.18)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(2.9, 1.32, 0.18)
+
+[node name="OpenOffice" instance=ExtResource("1")]
+room_type = "open_office"
+
+[node name="LowDividerLeft" type="StaticBody3D" parent="."]
+position = Vector3(-2.7, 0.66, 0.67)
+
+[node name="Mesh" type="MeshInstance3D" parent="LowDividerLeft"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="LowDividerLeft"]
+shape = SubResource("Shape0")
+
+[node name="LowDividerRight" type="StaticBody3D" parent="."]
+position = Vector3(2.7, 0.66, 0.67)
+
+[node name="Mesh" type="MeshInstance3D" parent="LowDividerRight"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="LowDividerRight"]
+shape = SubResource("Shape0")
+
+[node name="deskstatic1" parent="." instance=ExtResource("2")]
+position = Vector3(-2.5, 0, 3)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="deskstatic2" parent="." instance=ExtResource("2")]
+position = Vector3(2.5, 0, 3)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="deskstatic3" parent="." instance=ExtResource("2")]
+position = Vector3(-2.5, 0, -1.8)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="deskstatic4" parent="." instance=ExtResource("2")]
+position = Vector3(2.5, 0, -1.8)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="locker5" parent="." instance=ExtResource("3")]
+position = Vector3(3.49, 0, -5.8)
+rotation = Vector3(0, -1.5708, 0)

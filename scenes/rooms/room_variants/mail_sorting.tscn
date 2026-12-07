@@ -1,0 +1,56 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/shelf_rack.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="3"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(1.5, 0.86, 3.35)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(1.5, 0.86, 3.35)
+
+[sub_resource type="BoxMesh" id="Mesh1"]
+size = Vector3(0.72, 0.42, 1.1)
+
+[sub_resource type="BoxShape3D" id="Shape1"]
+size = Vector3(0.72, 0.42, 1.1)
+
+[node name="MailSorting" instance=ExtResource("1")]
+room_type = "mail_sorting"
+
+[node name="SortingTable" type="StaticBody3D" parent="."]
+position = Vector3(0, 0.43, 1.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="SortingTable"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wood"
+
+[node name="Collision" type="CollisionShape3D" parent="SortingTable"]
+shape = SubResource("Shape0")
+
+[node name="ParcelStack" type="StaticBody3D" parent="."]
+position = Vector3(-0.19, 1.07, 1.6)
+
+[node name="Mesh" type="MeshInstance3D" parent="ParcelStack"]
+mesh = SubResource("Mesh1")
+metadata/mat_slot = "wood"
+
+[node name="Collision" type="CollisionShape3D" parent="ParcelStack"]
+shape = SubResource("Shape1")
+
+[node name="shelfrack1" parent="." instance=ExtResource("2")]
+position = Vector3(-3.45, 0, 4.5)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="shelfrack2" parent="." instance=ExtResource("2")]
+position = Vector3(-3.45, 0, 1.6)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="shelfrack3" parent="." instance=ExtResource("2")]
+position = Vector3(3.45, 0, -2)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="locker4" parent="." instance=ExtResource("3")]
+position = Vector3(3.5, 0, -6)
+rotation = Vector3(0, -1.5708, 0)

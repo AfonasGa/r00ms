@@ -139,14 +139,6 @@ jobs:
           path: build/android/r00ms.apk
           retention-days: 30
 
-      - name: Attach Android APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build/android/r00ms.apk
-          prerelease: true
-          generate_release_notes: true
-
   build-ios:
     name: Build iOS IPA (Unsigned)
     runs-on: macos-latest
@@ -229,10 +221,63 @@ jobs:
           path: build/ios/out/r00ms-iOS-unsigned.ipa
           retention-days: 30
 
-      - name: Attach iOS IPA to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+  build-desktop:
+    name: Build Windows and Linux
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and templates
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/$GODOT_TAG"
+          curl -fsSL "$base/Godot_v${GODOT_TAG}_linux.x86_64.zip" -o /tmp/godot.zip
+          curl -fsSL "$base/Godot_v${GODOT_TAG}_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -oq /tmp/godot.zip -d /tmp/godot
+          unzip -oq /tmp/templates.tpz -d /tmp/export-templates
+          mkdir -p "$HOME/.local/share/godot/export_templates/$TEMPLATES_VER"
+          cp -a /tmp/export-templates/templates/. "$HOME/.local/share/godot/export_templates/$TEMPLATES_VER/"
+          godot_bin="/tmp/godot/Godot_v${GODOT_TAG}_linux.x86_64"
+          chmod +x "$godot_bin"
+          echo "GODOT_BIN=$godot_bin" >> "$GITHUB_ENV"
+      - name: Export and archive
+        run: |
+          set -euo pipefail
+          mkdir -p build/desktop/windows build/desktop/linux build/desktop/out
+          "$GODOT_BIN" --headless --import
+          "$GODOT_BIN" --headless --export-release "Windows Desktop" build/desktop/windows/r00ms.exe
+          "$GODOT_BIN" --headless --export-release "Linux" build/desktop/linux/r00ms.x86_64
+          test -s build/desktop/windows/r00ms.exe
+          test -s build/desktop/linux/r00ms.x86_64
+          chmod +x build/desktop/linux/r00ms.x86_64
+          (cd build/desktop/windows && zip -qr "../out/r00ms-${GITHUB_REF_NAME}-windows-x86_64.zip" .)
+          (cd build/desktop/linux && zip -qr "../out/r00ms-${GITHUB_REF_NAME}-linux-x86_64.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r00ms-desktop
+          path: build/desktop/out/*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub release
+    needs: [build-desktop, build-android, build-ios]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: r00ms-*
+          path: release
+          merge-multiple: true
+      - name: Publish builds
         uses: softprops/action-gh-release@v2
         with:
-          files: build/ios/out/r00ms-iOS-unsigned.ipa
-          prerelease: true
+          name: r00ms ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release/r00ms-${{ github.ref_name }}-windows-x86_64.zip
+            release/r00ms-${{ github.ref_name }}-linux-x86_64.zip
+            release/r00ms.apk
+            release/r00ms-iOS-unsigned.ipa

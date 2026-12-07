@@ -1,0 +1,50 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="3"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(3, 1.44, 0.18)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(3, 1.44, 0.18)
+
+[node name="Dispatch" instance=ExtResource("1")]
+room_type = "dispatch"
+
+[node name="DividerA" type="StaticBody3D" parent="."]
+position = Vector3(2.6, 0.72, 2.65)
+
+[node name="Mesh" type="MeshInstance3D" parent="DividerA"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="DividerA"]
+shape = SubResource("Shape0")
+
+[node name="DividerB" type="StaticBody3D" parent="."]
+position = Vector3(-2.6, 0.72, -1.34)
+
+[node name="Mesh" type="MeshInstance3D" parent="DividerB"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="DividerB"]
+shape = SubResource("Shape0")
+
+[node name="deskstatic1" parent="." instance=ExtResource("2")]
+position = Vector3(1.65, 0, 4)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="deskstatic2" parent="." instance=ExtResource("2")]
+position = Vector3(-1.65, 0, 0)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="deskstatic3" parent="." instance=ExtResource("2")]
+position = Vector3(1.65, 0, -4)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="locker4" parent="." instance=ExtResource("3")]
+position = Vector3(-3.45, 0, 5)
+rotation = Vector3(0, 1.5708, 0)

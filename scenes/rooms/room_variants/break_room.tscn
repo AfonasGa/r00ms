@@ -1,0 +1,44 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/fridge_hider.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/props/chair.tscn" id="4"]
+[ext_resource type="PackedScene" path="res://scenes/props/potted_plant.tscn" id="5"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(1.4, 0.92, 2.8)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(1.4, 0.92, 2.8)
+
+[node name="BreakRoom" instance=ExtResource("1")]
+room_type = "break_room"
+
+[node name="KitchenCounter" type="StaticBody3D" parent="."]
+position = Vector3(-2.9, 0.46, -0.75)
+
+[node name="Mesh" type="MeshInstance3D" parent="KitchenCounter"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wood"
+
+[node name="Collision" type="CollisionShape3D" parent="KitchenCounter"]
+shape = SubResource("Shape0")
+
+[node name="fridgehider1" parent="." instance=ExtResource("2")]
+position = Vector3(-3.25, 0, -3)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="deskstatic2" parent="." instance=ExtResource("3")]
+position = Vector3(2.7, 0, 2.8)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="chair3" parent="." instance=ExtResource("4")]
+position = Vector3(2.35, 0, 1.7)
+
+[node name="chair4" parent="." instance=ExtResource("4")]
+position = Vector3(2.38, 0, 3.9)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="pottedplant5" parent="." instance=ExtResource("5")]
+position = Vector3(3.35, 0, -5.8)

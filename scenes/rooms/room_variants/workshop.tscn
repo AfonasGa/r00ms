@@ -1,0 +1,64 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/shelf_rack.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="4"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(3.2, 0.93, 1.1)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(3.2, 0.93, 1.1)
+
+[sub_resource type="BoxMesh" id="Mesh1"]
+size = Vector3(1.28, 0.028, 5)
+
+[sub_resource type="BoxShape3D" id="Shape1"]
+size = Vector3(1.28, 0.028, 5)
+
+[node name="Workshop" instance=ExtResource("1")]
+room_type = "workshop"
+
+[node name="WorkbenchA" type="StaticBody3D" parent="."]
+position = Vector3(-1.85, 0.465, 0.4)
+
+[node name="Mesh" type="MeshInstance3D" parent="WorkbenchA"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wood"
+
+[node name="Collision" type="CollisionShape3D" parent="WorkbenchA"]
+shape = SubResource("Shape0")
+
+[node name="WorkbenchB" type="StaticBody3D" parent="."]
+position = Vector3(1.85, 0.465, -3)
+
+[node name="Mesh" type="MeshInstance3D" parent="WorkbenchB"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wood"
+
+[node name="Collision" type="CollisionShape3D" parent="WorkbenchB"]
+shape = SubResource("Shape0")
+
+[node name="Grating" type="StaticBody3D" parent="."]
+position = Vector3(0, 0.014, 0)
+metadata/floor_surface = "metal"
+
+[node name="Mesh" type="MeshInstance3D" parent="Grating"]
+mesh = SubResource("Mesh1")
+metadata/mat_slot = "grate"
+
+[node name="Collision" type="CollisionShape3D" parent="Grating"]
+shape = SubResource("Shape1")
+
+[node name="locker1" parent="." instance=ExtResource("2")]
+position = Vector3(-3.46, 0, -5.2)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="shelfrack2" parent="." instance=ExtResource("3")]
+position = Vector3(3.38, 0, 4.35)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="deskstatic3" parent="." instance=ExtResource("4")]
+position = Vector3(-2.6, 0, 3.45)
+rotation = Vector3(0, 1.5708, 0)

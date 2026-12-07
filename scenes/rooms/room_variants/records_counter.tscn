@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/chair.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/props/shelf_rack.tscn" id="4"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="5"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(5.1, 1.1, 0.64)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(5.1, 1.1, 0.64)
+
+[node name="RecordsCounter" instance=ExtResource("1")]
+room_type = "records_counter"
+
+[node name="ServiceCounter" type="StaticBody3D" parent="."]
+position = Vector3(-0.95, 0.55, 0.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="ServiceCounter"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wood"
+
+[node name="Collision" type="CollisionShape3D" parent="ServiceCounter"]
+shape = SubResource("Shape0")
+
+[node name="deskstatic1" parent="." instance=ExtResource("2")]
+position = Vector3(-2.5, 0, -4.8)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="chair2" parent="." instance=ExtResource("3")]
+position = Vector3(-3.12, 0, -4.8)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="shelfrack3" parent="." instance=ExtResource("4")]
+position = Vector3(3.45, 0, 1)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="locker4" parent="." instance=ExtResource("5")]
+position = Vector3(-3.45, 0, 4.7)
+rotation = Vector3(0, 1.5708, 0)

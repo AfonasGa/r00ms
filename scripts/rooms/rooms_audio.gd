@@ -562,10 +562,10 @@ func update_a120_mix(delta: float, distance: float, phase: int) -> bool:
 	return drum_hit
 
 
-func play_step(sprinting: bool, surface: String = "carpet") -> void:
+func play_step(sprinting: bool, surface: String = "carpet", strength: float = 1.0) -> void:
 	var metal := surface == "metal"
 	var player := _foot_iron if metal else _foot_carpet
-	var gain := -10.0 if metal else -13.0
+	var gain := (-10.0 if metal else -13.0) + lerpf(-7.0, 0.0, strength)
 	if sprinting:
 		_play_sfx(player, gain + 3.0, 0.99, 1.12)
 	else:
@@ -577,7 +577,12 @@ func play_door_open() -> void:
 
 
 func play_room_door(at: Vector3, slam: bool) -> void:
-	_play_door_at(_sfx_door_open.stream, at, -7.0 if slam else -9.0, _hs_rng.randf_range(0.94, 1.02))
+	var pitch := _hs_rng.randf_range(0.96, 1.01)
+	_play_door_at(_sfx_door_open.stream, at, -9.0 if slam else -12.0, pitch * (1.12 if slam else 1.0))
+
+
+func play_battery_drop(at: Vector3) -> void:
+	_play_door_at(_door_impact, at, -23.0, _hs_rng.randf_range(1.45, 1.67))
 
 
 func play_door_impact(at: Vector3) -> void:

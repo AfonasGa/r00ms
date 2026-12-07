@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/chair.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="4"]
+
+[node name="AfterTheRun" instance=ExtResource("1")]
+room_type = "after_the_run"
+
+[node name="OpenLocker" parent="." instance=ExtResource("3")]
+position = Vector3(2.98, 0, 0.6)
+rotation = Vector3(0, -1.5708, 0)
+metadata/initial_door_angle = -1.92
+
+[node name="Desk" parent="." instance=ExtResource("4")]
+position = Vector3(-3.1, 0, 1.8)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="FallenChair" parent="." instance=ExtResource("2")]
+position = Vector3(-2.2, 0.24, 0.55)
+rotation = Vector3(0, -0.36, 1.5708)
+
+[node name="SpareLocker" parent="." instance=ExtResource("3")]
+position = Vector3(-3.46, 0, -5.3)
+rotation = Vector3(0, 1.5708, 0)

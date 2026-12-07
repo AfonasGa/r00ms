@@ -39,6 +39,8 @@ var architect := RoomsArchitect.new()
 var state: State = State.MENU
 var hp := 100
 var run_time := 0.0
+var _last_client_run_seed := 0
+var _inside_observation_post := false
 var victory_reached := false
 var checkpoint_room := 0
 var haste_timer := 60.0
@@ -63,6 +65,8 @@ var run_used_admin := false
 
 # Death / Architect / Spectator state
 var revives_left := 1
+var _overdose_death := false
+var _overdose_glitch: ColorRect
 var _death_cause := ""
 var _death_phase := 0
 var _death_phase_t := 0.0
@@ -174,7 +178,11 @@ func reset_run(forced_seed: int = -1, start_room: int = -1) -> void:
 
 	hp = 100
 	revives_left = 1
+	_overdose_death = false
+	if is_instance_valid(_overdose_glitch):
+		_overdose_glitch.queue_free()
 	run_time = 0.0
+	_inside_observation_post = false
 	victory_reached = false
 	checkpoint_room = actual_start
 	haste_timer = 60.0
@@ -187,6 +195,7 @@ func reset_run(forced_seed: int = -1, start_room: int = -1) -> void:
 	_spectate_user_orbited = false
 
 	player_ctrl.reset_for_run(actual_start)
+	ui_mgr.refresh_inventory()
 	entity_dir.reset_for_run()
 	audio.low_hp_mode = false
 
@@ -222,6 +231,10 @@ func reset_run(forced_seed: int = -1, start_room: int = -1) -> void:
 
 func set_state(new_state: int) -> void:
 	state = new_state as State
+	if state == State.PLAYING:
+		net.stop_lan_discovery()
+	else:
+		ui_mgr.set_debug_panel(false)
 	if state in [State.MENU, State.DEAD, State.SPECTATING, State.VICTORY]:
 		_clear_mine_survival()
 		_clear_locker_mine()
@@ -421,6 +434,28 @@ func menu_begin_game(is_multi: bool = false, mode: String = "") -> void:
 	)
 
 
+func debug_toggle_room_light() -> bool:
+	if state != State.PLAYING or not can_use_admin() or net.is_online():
+		return false
+	var room := room_mgr.room_by_idx.get(room_mgr.current_room_idx) as RoomScene
+	if room == null:
+		return false
+	var lit := room.is_dark_room
+	room.is_dark_room = not lit
+	room.set_lights_active(lit, assets)
+	run_used_admin = true
+	return true
+
+
+func debug_replace_next_room(room_type: String) -> bool:
+	if state != State.PLAYING or not can_use_admin() or net.is_online():
+		return false
+	var changed := room_mgr.replace_next_room(room_type, settings_mgr.render_quality, bool(active_modifiers.get("make_haste", false)), settings_mgr.room_vis_radius)
+	if changed:
+		run_used_admin = true
+	return changed
+
+
 func open_room_door(r_idx: int, slam: bool = false, from_remote: bool = false) -> void:
 	var r: RoomScene = room_mgr.room_by_idx.get(r_idx) as RoomScene
 	if r == null or r.door_opened:
@@ -527,6 +562,8 @@ func place_mine_in_nearest_locker() -> bool:
 
 
 func _can_arm_locker_mine(room: RoomScene, index: int) -> bool:
+	if room.room_type == "observation_post":
+		return false
 	var locker := room.lockers[index]
 	if locker.get("kind") != "locker" or bool(locker.get("broken", false)):
 		return false
@@ -711,7 +748,7 @@ func heal_player(amount: int) -> void:
 
 
 func damage_player(amount: int, cause: String, flash_col: Color, extra_ctx: Dictionary) -> void:
-	if state != State.PLAYING:
+	if state != State.PLAYING or room_mgr.is_safe_room(room_mgr.current_room_idx):
 		return
 	if admin_ctrl.god_mode and admin_ctrl.is_active(active_modifiers, net):
 		hp = 100
@@ -759,7 +796,7 @@ func handle_a120_damage_and_warp(rebounded: bool) -> bool:
 
 
 func can_revive() -> bool:
-	return can_use_admin() or revives_left > 0
+	return not _overdose_death and (can_use_admin() or revives_left > 0)
 
 
 func try_revive_player() -> void:
@@ -835,6 +872,8 @@ func _execute_revive() -> void:
 
 
 func admin_revive_self(from_host_event: bool = false) -> void:
+	if _overdose_death:
+		return
 	if not from_host_event and not can_use_admin():
 		return
 	try_revive_player()
@@ -857,10 +896,48 @@ func admin_skip_rooms(count: int) -> void:
 	set_state(State.PLAYING)
 
 
+func adrenaline_overdose() -> void:
+	player_ctrl.injection_time = 0.0
+	player_ctrl.injection_model.hide()
+	player_ctrl.anim_hand.hide()
+	trigger_death(RoomsI18n.t("adrenaline_overdose"), "", {"adrenaline_overdose": true})
+	if state != State.DEAD:
+		return
+	var glitch := ColorRect.new()
+	_overdose_glitch = glitch
+	glitch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(glitch)
+	glitch.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var shader := Shader.new()
+	shader.code = """
+shader_type canvas_item;
+uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_nearest;
+uniform float progress : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	vec2 grid = vec2(12.0, 19.0);
+	vec2 block = floor(UV * grid);
+	float tick = floor(progress * 7.0);
+	float noise = fract(sin(dot(block + tick, vec2(21.3, 73.1))) * 7319.9);
+	vec2 shift = vec2((noise - 0.5) * 0.13, (noise - 0.5) * 0.027);
+	vec3 old = texture(screen, SCREEN_UV + shift * step(0.57, noise)).rgb;
+	float tint = step(0.89, noise) * 0.36;
+	vec3 ink = mix(old, vec3(0.40, 0.22, 0.38), tint);
+	COLOR = vec4(ink * (1.0 - smoothstep(0.30, 0.85, progress)), 1.0 - smoothstep(0.84, 1.0, progress));
+}
+"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	glitch.material = material
+	var effect := glitch.create_tween()
+	effect.tween_method(func(value: float) -> void: material.set_shader_parameter("progress", value), 0.0, 1.0, 1.32)
+	effect.tween_callback(glitch.queue_free)
+
+
 func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {}) -> void:
 	if state != State.PLAYING:
 		return
-	if admin_ctrl.god_mode and admin_ctrl.is_active(active_modifiers, net):
+	_overdose_death = bool(extra_ctx.get("adrenaline_overdose", false))
+	if not _overdose_death and admin_ctrl.god_mode and admin_ctrl.is_active(active_modifiers, net):
 		hp = 100
 		ui_mgr.show_toast(RoomsI18n.t("toast_god_death", [cause]), 2.5)
 		return
@@ -935,6 +1012,8 @@ func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {})
 		stats_lbl.text = RoomsI18n.t("arch_report", [
 			cause, r_disp, int(seq["deaths_total"]), architect.best_room, String(seq["summary"])
 		])
+		var total_seconds := int(run_time)
+		stats_lbl.text += "\n%02d:%02d  ·  %s %d" % [total_seconds / 60, total_seconds % 60, "Сид" if RoomsI18n.lang == "ru" else "Seed", room_mgr.world_seed]
 	var ascii_lbl := ui_mgr.get_node_ref("arch_ascii") as RichTextLabel
 	if ascii_lbl != null:
 		ascii_lbl.visible = false
@@ -1094,13 +1173,18 @@ func _on_net_session_synced(seed_val: int, room_idx: int, start_room_idx: int = 
 		ui_mgr.update_menu_modifiers_ui()
 		ui_mgr.update_pause_modifiers_ui()
 		ui_mgr.update_admin_buttons_ui()
-	if seed_val > 0 and (room_mgr.world_seed != seed_val or room_mgr.highest_opened < start_room_idx) and not net.is_host:
+	var needs_load := not net.is_host and seed_val > 0 and (room_mgr.world_seed != seed_val or room_mgr.highest_opened < start_room_idx or state == State.MENU)
+	var returning := needs_load and (seed_val == _last_client_run_seed or room_idx > start_room_idx)
+	if needs_load:
 		reset_run(seed_val, start_room_idx)
+		_last_client_run_seed = seed_val
 	if room_idx > room_mgr.highest_opened:
 		for idx in range(room_mgr.highest_opened, room_idx):
 			var r: RoomScene = room_mgr.room_by_idx.get(idx) as RoomScene
 			if r != null and not r.door_opened:
 				open_room_door(idx, false, true)
+	if returning:
+		start_spectating()
 	ui_mgr.show_toast(RoomsI18n.t("toast_sync", [room_idx]), 2.8)
 
 
@@ -1272,6 +1356,13 @@ func _physics_process(delta: float) -> void:
 		_update_mine_fall(delta)
 	else:
 		player_ctrl.process_movement(delta, active_modifiers, ui_mgr.chat_open, entity_dir, rng)
+		var in_post := room_mgr.is_safe_room(room_mgr.current_room_idx)
+		if in_post and not _inside_observation_post and not net.is_online():
+			entity_dir.despawn_all(false)
+		_inside_observation_post = in_post
+		var current := room_mgr.room_by_idx.get(room_mgr.current_room_idx) as RoomScene
+		if current != null and current.room_type == "after_the_run":
+			current.play_arrival_detail(player_body.global_position, assets, audio)
 	entity_dir.process_a90(delta, active_modifiers)
 	ui_mgr.update_playing_hud(delta, hp, haste_timer, active_modifiers)
 
@@ -1302,6 +1393,7 @@ func _process(delta: float) -> void:
 		return
 	if entity_dir.a075_phase == 3:
 		return
+	ui_mgr.update_debug_panel(delta)
 	var a075_threat := entity_dir.a075_active and (entity_dir.a075_phase == 1 or entity_dir.a075_phase == 2)
 	player_ctrl.process_camera_and_viewmodel(delta, ui_mgr.get_node_ref("locker_mask") as ColorRect, a075_threat)
 
@@ -1315,7 +1407,7 @@ func _sync_net_local_state() -> void:
 		"pos": [gp.x, gp.y, gp.z],
 		"yaw": player_body.rotation.y if player_ctrl.is_hiding else player_ctrl.yaw,
 		"pitch": player_ctrl.hide_pitch_offset if player_ctrl.is_hiding else player_ctrl.pitch,
-		"light": player_ctrl.light_on and (player_ctrl.std_battery > 0.05 if player_ctrl.active_tool == 0 else player_ctrl.gummy_battery > 0.05),
+		"light": player_ctrl.light_on and player_ctrl.reload_elapsed < 0.0 and (player_ctrl.std_battery > 0.05 if player_ctrl.active_tool == 0 else player_ctrl.gummy_battery > 0.05),
 		"hide": player_ctrl.is_hiding,
 		"hr": player_ctrl.hiding_room_idx if player_ctrl.is_hiding else -1,
 		"hl": player_ctrl.hiding_locker_idx if player_ctrl.is_hiding else -1,
@@ -1326,6 +1418,9 @@ func _sync_net_local_state() -> void:
 		"tool": player_ctrl.active_tool,
 		"gum": player_ctrl.has_gummy,
 		"insp": (player_ctrl.battery_inspect_timer > 0.0),
+		"inj": player_ctrl.injection_time,
+		"rl": player_ctrl.reload_elapsed,
+		"pu": player_ctrl.pickup_hand_timer,
 		"dh": (player_ctrl.door_hand_timer > 0.0),
 		"cov": player_ctrl.is_covering_gummy,
 	})
@@ -1520,6 +1615,8 @@ func _reset_touch_state() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouse and ui_mgr.debug_panel != null and ui_mgr.debug_panel.visible:
+		return
 	if event is InputEventKey and not (event as InputEventKey).pressed and not (event as InputEventKey).echo:
 		if (event as InputEventKey).keycode == KEY_V:
 			net.voice_talking = false
@@ -1552,6 +1649,11 @@ func _input(event: InputEvent) -> void:
 			return
 		var vp_sz := get_viewport().get_visible_rect().size
 		if te.pressed:
+			var inventory_slot := ui_mgr.inventory_slot_at(te.position)
+			if inventory_slot >= 0:
+				ui_mgr.use_inventory(inventory_slot)
+				get_viewport().set_input_as_handled()
+				return
 			if _point_hits_mobile_btn(te.position):
 				return
 			if _tap_touch_id == -1:
@@ -1630,14 +1732,18 @@ func _input(event: InputEvent) -> void:
 				ui_mgr.chat_submit()
 				get_viewport().set_input_as_handled()
 			return
-		var is_admin_key := (
-			ke.keycode == KEY_F1
-			or ke.keycode == KEY_QUOTELEFT
-			or ke.keycode == KEY_ASCIITILDE
-			or ke.physical_keycode == KEY_QUOTELEFT
-			or ke.physical_keycode == KEY_ASCIITILDE
-			or ke.as_text().to_lower() in ["quoteleft", "asciitilde", "ё", "`", "~"]
+		var is_tilde_key := (
+			ke.keycode in [KEY_QUOTELEFT, KEY_ASCIITILDE, 0x0401]
+			or ke.physical_keycode in [KEY_QUOTELEFT, KEY_ASCIITILDE]
+			or ke.unicode in [0x60, 0x7e, 0x0401, 0x0451]
 		)
+		var debug_open := ui_mgr.debug_panel != null and ui_mgr.debug_panel.visible
+		if state == State.PLAYING and ((ke.shift_pressed and is_tilde_key) or (debug_open and ke.keycode == KEY_ESCAPE)):
+			if can_use_admin():
+				ui_mgr.set_debug_panel(not debug_open)
+			get_viewport().set_input_as_handled()
+			return
+		var is_admin_key := ke.keycode == KEY_F1 or is_tilde_key
 		if is_admin_key:
 			if can_use_admin():
 				if state == State.PLAYING:
@@ -1729,6 +1835,9 @@ func _input(event: InputEvent) -> void:
 				player_ctrl.exit_locker(true, entity_dir)
 			elif not player_ctrl.is_hiding and ke.keycode in [KEY_1, KEY_2]:
 				player_ctrl.set_active_tool(1 if ke.keycode == KEY_2 else 0)
+			elif ke.keycode in [KEY_3, KEY_4, KEY_5]:
+				ui_mgr.use_inventory(int(ke.keycode) - KEY_3)
+				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_R:
 				player_ctrl.try_reload_flashlight(ui_mgr)
 			elif ke.keycode == KEY_M:

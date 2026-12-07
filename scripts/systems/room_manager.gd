@@ -7,6 +7,8 @@ signal door_hit_stop(position: Vector3)
 ## Eliminates procedural room construction in code and prevents GC frame hitches via per-type pooling.
 
 const ROOM_SCENE_PATHS := {
+	"observation_post": "res://scenes/rooms/room_variants/observation_post.tscn",
+	"after_the_run": "res://scenes/rooms/room_variants/after_the_run.tscn",
 	"lobby": "res://scenes/rooms/room_lobby.tscn",
 	"l_turn_left": "res://scenes/rooms/room_l_turn_left.tscn",
 	"l_turn_right": "res://scenes/rooms/room_l_turn_right.tscn",
@@ -25,6 +27,20 @@ const ROOM_SCENE_PATHS := {
 	"mannequin_room": "res://scenes/rooms/room_mannequin_room.tscn",
 	"w_shaped": "res://scenes/rooms/room_w_shaped.tscn",
 	"closet_room": "res://scenes/rooms/room_closet_room.tscn",
+	"archive_aisles": "res://scenes/rooms/room_variants/archive_aisles.tscn",
+	"records_counter": "res://scenes/rooms/room_variants/records_counter.tscn",
+	"service_zigzag": "res://scenes/rooms/room_variants/service_zigzag.tscn",
+	"pillar_hall": "res://scenes/rooms/room_variants/pillar_hall.tscn",
+	"mail_sorting": "res://scenes/rooms/room_variants/mail_sorting.tscn",
+	"waiting_room": "res://scenes/rooms/room_variants/waiting_room.tscn",
+	"maintenance_bay": "res://scenes/rooms/room_variants/maintenance_bay.tscn",
+	"training_room": "res://scenes/rooms/room_variants/training_room.tscn",
+	"dispatch": "res://scenes/rooms/room_variants/dispatch.tscn",
+	"server_aisle": "res://scenes/rooms/room_variants/server_aisle.tscn",
+	"workshop": "res://scenes/rooms/room_variants/workshop.tscn",
+	"break_room": "res://scenes/rooms/room_variants/break_room.tscn",
+	"open_office": "res://scenes/rooms/room_variants/open_office.tscn",
+	"lost_property": "res://scenes/rooms/room_variants/lost_property.tscn",
 }
 
 const STRAIGHT_POOL: Array[String] = [
@@ -39,6 +55,23 @@ const STRAIGHT_POOL: Array[String] = [
 	"table_room",
 	"closet_room",
 	"w_shaped",
+	"waiting_room",
+	"pillar_hall",
+	"break_room",
+	"open_office",
+]
+
+const MID_RUN_ROOMS: Array[String] = [
+	"archive_aisles",
+	"records_counter",
+	"service_zigzag",
+	"mail_sorting",
+	"maintenance_bay",
+	"training_room",
+	"dispatch",
+	"server_aisle",
+	"workshop",
+	"lost_property",
 ]
 
 var rooms_container: Node3D = null
@@ -87,12 +120,16 @@ static func rotate_right(d: Vector3) -> Vector3:
 
 
 func _pick_room_type(room_index: int, turn_type: int, rng: RandomNumberGenerator) -> String:
+	if room_index == 100:
+		return "observation_post"
 	if room_index == 0 or (room_index % 50 == 0 and turn_type == 0):
 		return "lobby"
 	if turn_type == -1:
 		return "l_turn_left"
 	if turn_type == 1:
 		return "l_turn_right"
+	if room_index >= 6 and rng.seed % 19 == 0:
+		return "after_the_run"
 	var pool: Array[String] = STRAIGHT_POOL.duplicate()
 	if room_index >= 20:
 		pool.append("double_plant")
@@ -102,6 +139,8 @@ func _pick_room_type(room_index: int, turn_type: int, rng: RandomNumberGenerator
 		pool.append("mannequin_room")
 	if room_index >= 12:
 		pool.append("bridge_room")
+	if room_index >= 6:
+		pool.append_array(MID_RUN_ROOMS)
 	return pool[rng.randi_range(0, pool.size() - 1)]
 
 
@@ -163,7 +202,8 @@ func reset_world(forced_seed: int, render_quality: int, lights_out_mod: bool, ha
 	else:
 		var tmp_rng := RandomNumberGenerator.new()
 		tmp_rng.randomize()
-		world_seed = maxi(int(tmp_rng.randi() & 0x3FFFFFFF), 1)
+		var new_seed := maxi(int(tmp_rng.randi() & 0x3FFFFFFF), 1)
+		world_seed = new_seed + 1 if new_seed == world_seed else new_seed
 
 	next_cell = Vector2i.ZERO
 	next_in_dir = Vector3(0.0, 0.0, -1.0)
@@ -180,7 +220,40 @@ func reset_world(forced_seed: int, render_quality: int, lights_out_mod: bool, ha
 	update_room_visibility(vis_radius)
 
 
-func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int) -> RoomScene:
+func replace_next_room(room_type: String, render_quality: int, haste_enabled: bool, vis_radius: int) -> bool:
+	var target_index := highest_opened + 1
+	var target := room_by_idx.get(target_index) as RoomScene
+	if target == null or target_index <= current_room_idx or not _room_scenes.has(room_type):
+		return false
+	var direction := target.in_dir
+	if room_type == "l_turn_left":
+		direction = rotate_left(direction)
+	elif room_type == "l_turn_right":
+		direction = rotate_right(direction)
+	if direction.z > 0.1:
+		return false
+	var step := dir_to_grid_step(direction)
+	var remaining_cells := occupied_cells.duplicate()
+	for room in rooms:
+		if room.index >= target_index:
+			remaining_cells.erase(room.grid_cell)
+	if remaining_cells.has(target.grid_cell + step) or remaining_cells.has(target.grid_cell + step * 2):
+		return false
+
+	next_room_index = target_index
+	next_cell = target.grid_cell
+	next_in_dir = target.in_dir
+	occupied_cells = remaining_cells
+	while not rooms.is_empty() and rooms[-1].index >= target_index:
+		var old := rooms.pop_back() as RoomScene
+		room_by_idx.erase(old.index)
+		_release_room_scene(old)
+	spawn_next_room(render_quality, haste_enabled, vis_radius, room_type, direction)
+	ensure_ahead_rooms(render_quality, haste_enabled, vis_radius)
+	return true
+
+
+func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int, forced_type: String = "", forced_direction: Vector3 = Vector3.ZERO) -> RoomScene:
 	var idx := next_room_index
 	next_room_index += 1
 	var cell := next_cell
@@ -195,7 +268,7 @@ func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int) 
 	room_rng.seed = mixed_seed
 
 	var out_dir := in_dir
-	if idx >= 2:
+	if idx >= 2 and idx != 100:
 		var roll := room_rng.randf()
 		var cand := in_dir
 		if roll < 0.17:
@@ -217,13 +290,16 @@ func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int) 
 		ttype = 1
 
 	var rtype := _pick_room_type(idx, ttype, room_rng)
+	if not forced_type.is_empty():
+		rtype = forced_type
+		out_dir = forced_direction
 	var r := _acquire_room_scene(rtype)
 	if r == null:
 		return null
 
 	# Dark rooms never appear before room 50 unless lights_out / power_out is active
-	var is_dark := power_out or (idx == 50) or (idx > 50 and rtype != "lobby" and room_rng.randf() < 0.30)
-	r.configure_room(idx, cell, in_dir, out_dir, is_dark, assets, room_rng, haste_enabled)
+	var is_dark := rtype != "observation_post" and (power_out or (idx == 50) or (idx > 50 and rtype != "lobby" and room_rng.randf() < 0.30))
+	r.configure_room(idx, cell, in_dir, out_dir, is_dark, assets, room_rng, haste_enabled, rooms.is_empty())
 	rooms.append(r)
 	room_by_idx[idx] = r
 
@@ -305,6 +381,8 @@ func trigger_power_outage(audio: RoomsAudio) -> bool:
 		audio.play_power_down()
 
 	for r in rooms:
+		if r.room_type == "observation_post":
+			continue
 		r.is_dark_room = true
 		for i in range(r.ceiling_lights.size()):
 			var omni := r.ceiling_lights[i]
@@ -418,6 +496,11 @@ func break_door_by_a60(r_idx: int, is_prime: bool, imprint_tex: Texture2D, rng: 
 	if audio != null:
 		audio.play_a60_door_break(is_prime)
 	return true
+
+
+func is_safe_room(room_index: int) -> bool:
+	var room := room_by_idx.get(room_index) as RoomScene
+	return room != null and room.room_type == "observation_post"
 
 
 func find_first_closed_door_room() -> RoomScene:

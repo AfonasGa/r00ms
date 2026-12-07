@@ -6,6 +6,11 @@ extends RefCounted
 static var lang: String = "ru"
 
 const DICT: Dictionary = {
+	"adrenaline_overdose": {"ru": "Вечный сон", "en": "Eternal sleep"},
+	"item_adrenaline": {"ru": "Адреналин", "en": "Adrenaline"},
+	"adm_adrenaline": {"ru": "Выдать адреналин", "en": "Give adrenaline"},
+	"adm_medkit": {"ru": "Выдать аптечку", "en": "Give medkit"},
+	"inventory_full": {"ru": "Все три слота заняты", "en": "All three slots are full"},
 	# Language switcher
 	"lang_btn": {"ru": "Язык: Русский", "en": "Language: English"},
 	"lang_short": {"ru": "RU", "en": "EN"},

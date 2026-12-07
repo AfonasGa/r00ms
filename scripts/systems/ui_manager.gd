@@ -33,11 +33,25 @@ var chat_readonly := false
 var disclaimer_active := false
 var _disclaimer_dismiss_cb: Callable = Callable()
 var lan_servers_box: VBoxContainer = null
+var debug_panel: PanelContainer
+var _debug_title: Label
+var _debug_metrics: Label
+var _debug_hint: Label
+var _debug_room_list: OptionButton
+var _debug_light_button: Button
+var _debug_copy_button: Button
+var _debug_room_status: Label
+var _debug_refresh := 0.0
+var _debug_worst_frame := 0.0
 
 # Mobile controls
 var joy_ring: Panel = null
 var joy_knob: Panel = null
 var mobile_btns: Array[Control] = []
+var inventory_slots: Array[Button] = []
+var _inventory_empty: StyleBoxFlat
+var _inventory_occupied: StyleBoxFlat
+var _adrenaline_status: Label
 
 # Cached shader uniform values to avoid redundant GPU uploads every physics tick
 var _last_vitals: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0)
@@ -73,6 +87,141 @@ func initialize(
 
 func get_node_ref(key: String) -> Control:
 	return ui.get(key) as Control
+
+
+func set_debug_panel(open: bool) -> void:
+	if not open:
+		if debug_panel != null and debug_panel.visible:
+			_debug_room_list.get_popup().hide()
+			debug_panel.hide()
+			if int(game.get("state")) == 0 and not settings.mobile_controls_enabled and not chat_open:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
+	if debug_panel == null:
+		_build_debug_panel()
+	_debug_refresh = 0.0
+	_debug_worst_frame = 0.0
+	_debug_room_list.disabled = net.is_online()
+	_debug_light_button.disabled = net.is_online()
+	_debug_room_list.select(0)
+	_debug_room_status.text = "" if not net.is_online() else ("Выбор комнаты доступен в одиночной игре" if RoomsI18n.lang == "ru" else "Room selection is available in solo play")
+	debug_panel.show()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	update_debug_panel(0.0)
+
+
+func _build_debug_panel() -> void:
+	debug_panel = PanelContainer.new()
+	debug_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	debug_panel.position = Vector2(18, 18)
+	var surface := StyleBoxFlat.new()
+	surface.bg_color = Color("#171d27f2")
+	surface.border_color = Color("#c4ab80")
+	surface.border_width_left = 2
+	surface.content_margin_left = 17
+	surface.content_margin_right = 18
+	surface.content_margin_top = 12
+	surface.content_margin_bottom = 12
+	debug_panel.add_theme_stylebox_override("panel", surface)
+	ui_layer.add_child(debug_panel)
+
+	var rows := VBoxContainer.new()
+	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rows.add_theme_constant_override("separation", 6)
+	debug_panel.add_child(rows)
+	_debug_title = Label.new()
+	_debug_title.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
+	_debug_title.add_theme_font_size_override("font_size", 19)
+	_debug_title.add_theme_color_override("font_color", Color("#ecd7b3"))
+	rows.add_child(_debug_title)
+
+	_debug_metrics = Label.new()
+	_debug_metrics.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
+	_debug_metrics.add_theme_font_size_override("font_size", 14)
+	_debug_metrics.add_theme_color_override("font_color", Color("#e8edf5"))
+	rows.add_child(_debug_metrics)
+
+	_debug_hint = Label.new()
+	_debug_hint.add_theme_font_size_override("font_size", 12)
+	_debug_hint.add_theme_color_override("font_color", Color("#a7b3c5"))
+	rows.add_child(HSeparator.new())
+	_debug_room_list = OptionButton.new()
+	_debug_room_list.custom_minimum_size.x = 244
+	RoomsUI.style_button(_debug_room_list, Color("#c4ab80"), 13)
+	_debug_room_list.add_item("Следующая комната" if RoomsI18n.lang == "ru" else "Next room")
+	_debug_room_list.get_popup().set_item_disabled(0, true)
+	var types := RoomManager.ROOM_SCENE_PATHS.keys()
+	types.sort()
+	for type in types:
+		var name := String(type).replace("_", " ").capitalize()
+		if type == "after_the_run" and RoomsI18n.lang == "ru":
+			name = "После пробежки"
+		_debug_room_list.add_item(name)
+		_debug_room_list.set_item_metadata(_debug_room_list.item_count - 1, type)
+	_debug_room_list.item_selected.connect(_select_debug_room)
+	rows.add_child(_debug_room_list)
+	_debug_light_button = Button.new()
+	RoomsUI.style_button(_debug_light_button, Color("#c4ab80"), 13)
+	_debug_light_button.pressed.connect(func() -> void:
+		if bool(game.call("debug_toggle_room_light")):
+			_debug_refresh = 0.0
+			update_debug_panel(0.0)
+	)
+	rows.add_child(_debug_light_button)
+
+	_debug_copy_button = Button.new()
+	RoomsUI.style_button(_debug_copy_button, Color("#c4ab80"), 13)
+	_debug_copy_button.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(_debug_metrics.text)
+		_debug_room_status.text = "Диагностика скопирована" if RoomsI18n.lang == "ru" else "Diagnostics copied"
+	)
+	rows.add_child(_debug_copy_button)
+	_debug_room_status = Label.new()
+	_debug_room_status.add_theme_font_size_override("font_size", 12)
+	_debug_room_status.add_theme_color_override("font_color", Color("#a7b3c5"))
+	rows.add_child(_debug_room_status)
+	rows.add_child(_debug_hint)
+
+
+func _select_debug_room(item: int) -> void:
+	var type := String(_debug_room_list.get_item_metadata(item))
+	var ru := RoomsI18n.lang == "ru"
+	if bool(game.call("debug_replace_next_room", type)):
+		_debug_room_status.text = ("За следующей дверью: A-%03d" if ru else "Behind the next door: A-%03d") % (room_mgr.highest_opened + 1)
+	else:
+		_debug_room_status.text = "Эту комнату нельзя состыковать здесь" if ru else "This room cannot connect here"
+		_debug_room_list.select(0)
+
+
+func update_debug_panel(delta: float) -> void:
+	if debug_panel == null or not debug_panel.visible:
+		return
+	if not admin.can_use_admin(game.get("active_modifiers"), net):
+		set_debug_panel(false)
+		return
+	_debug_worst_frame = maxf(_debug_worst_frame, delta * 1000.0)
+	_debug_refresh -= delta
+	if _debug_refresh > 0.0:
+		return
+	_debug_refresh = 0.25
+	var ru := RoomsI18n.lang == "ru"
+	_debug_title.text = "Отладка" if ru else "Diagnostics"
+	_debug_hint.text = "Shift + ` или Esc — закрыть" if ru else "Shift + ` or Esc to close"
+	var room := room_mgr.room_by_idx.get(room_mgr.current_room_idx) as RoomScene
+	var dark := room != null and room.is_dark_room
+	_debug_light_button.text = ("Включить свет" if dark else "Выключить свет") if ru else ("Turn lights on" if dark else "Turn lights off")
+	_debug_copy_button.text = "Скопировать диагностику" if ru else "Copy diagnostics"
+	var room_type := room.room_type if room != null else "—"
+	var pos := player_ctrl.player_body.global_position
+	var online := "LAN" if net.mode == "enet" else ("Steam" if net.mode == "steam" else ("Офлайн" if ru else "Offline"))
+	var stats := ("FPS  %d     Макс. кадр  %.1f мс\nОтрисовки  %d     Комнат в памяти  %d\nA-%03d  %s\nСид  %d     %s\nПозиция  %.1f / %.1f / %.1f" if ru
+		else "FPS  %d     Peak frame  %.1f ms\nDraw calls  %d     Loaded rooms  %d\nA-%03d  %s\nSeed  %d     %s\nPosition  %.1f / %.1f / %.1f")
+	_debug_metrics.text = stats % [
+		Engine.get_frames_per_second(), _debug_worst_frame,
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), room_mgr.rooms.size(),
+		room_mgr.current_room_idx, room_type, room_mgr.world_seed, online, pos.x, pos.y, pos.z,
+	]
+	_debug_worst_frame = 0.0
 
 
 func show_toast(msg: String, duration: float = 2.8) -> void:
@@ -448,6 +597,7 @@ void fragment() {
 
 	_build_haste_indicator(hud_group)
 	_build_mobile_ui(hud_group)
+	_build_inventory(hud_group)
 
 
 func _build_toast(root: Control) -> void:
@@ -470,6 +620,98 @@ func _build_toast(root: Control) -> void:
 	root.add_child(toast_lbl)
 	ui["toast"] = toast_lbl
 	ui["toast_lbl"] = toast_lbl
+
+
+func _build_inventory(hud_group: Control) -> void:
+	var slots := HBoxContainer.new()
+	slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slots.add_theme_constant_override("separation", 6)
+	hud_group.add_child(slots)
+	slots.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	slots.offset_left = -165
+	slots.offset_right = 165
+	slots.offset_top = -55
+	slots.offset_bottom = -13
+	_inventory_empty = StyleBoxFlat.new()
+	_inventory_empty.bg_color = Color("#181f2bdb")
+	_inventory_empty.border_color = Color("#465367")
+	_inventory_empty.set_border_width_all(1)
+	_inventory_empty.set_corner_radius_all(3)
+	_inventory_occupied = _inventory_empty.duplicate() as StyleBoxFlat
+	_inventory_occupied.bg_color = Color("#223341ed")
+	_inventory_occupied.border_color = Color("#a6c8c8")
+	_inventory_occupied.border_width_bottom = 3
+	_adrenaline_status = Label.new()
+	_adrenaline_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_adrenaline_status.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Regular.ttf"))
+	_adrenaline_status.add_theme_font_size_override("font_size", 12)
+	_adrenaline_status.add_theme_color_override("font_color", Color("#e9cfaf"))
+	_adrenaline_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_group.add_child(_adrenaline_status)
+	_adrenaline_status.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_adrenaline_status.offset_left = -155
+	_adrenaline_status.offset_right = 155
+	_adrenaline_status.offset_top = -76
+	_adrenaline_status.offset_bottom = -57
+	for i in range(player_ctrl.inventory.size()):
+		var slot := Button.new()
+		slot.custom_minimum_size = Vector2(106, 42)
+		slot.clip_text = true
+		slot.focus_mode = Control.FOCUS_NONE
+		RoomsUI.style_button(slot, Color("#a6c8c8"), 13)
+		slot.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
+		slot.pressed.connect(func() -> void: use_inventory(i))
+		slots.add_child(slot)
+		inventory_slots.append(slot)
+	refresh_inventory()
+
+
+func inventory_slot_at(point: Vector2) -> int:
+	for i in range(inventory_slots.size()):
+		var slot := inventory_slots[i]
+		if slot.is_visible_in_tree() and slot.get_global_rect().has_point(point):
+			return i
+	return -1
+
+
+func use_inventory(slot: int) -> void:
+	if chat_open or int(game.get("state")) != 0:
+		return
+	if player_ctrl.use_inventory_slot(slot):
+		refresh_inventory()
+
+
+func refresh_inventory() -> void:
+	for i in range(inventory_slots.size()):
+		var slot := inventory_slots[i]
+		var item := player_ctrl.inventory[i]
+		var surface := _inventory_empty if item.is_empty() else _inventory_occupied
+		slot.add_theme_stylebox_override("normal", surface)
+		slot.add_theme_stylebox_override("disabled", surface)
+		slot.disabled = item.is_empty()
+		var text := "%d" % (i + 3) if item.is_empty() else "%d\n%s" % [i + 3, RoomsI18n.t("item_" + item).get_slice(" (", 0)]
+		if slot.text != text:
+			slot.text = text
+			slot.tooltip_text = "" if item.is_empty() else RoomsI18n.t("item_" + item)
+
+
+func update_adrenaline_status() -> void:
+	var remaining := player_ctrl.adrenaline_time
+	_adrenaline_status.visible = remaining > 0.0
+	if remaining <= 0.0:
+		return
+	var ru := RoomsI18n.lang == "ru"
+	var message := "Опасно повторять" if ru else "Do not repeat"
+	var seconds := remaining
+	if remaining > 50.0:
+		message = "Ускорение" if ru else "Boost"
+		seconds -= 50.0
+	elif remaining > 40.0:
+		message = "Бег недоступен" if ru else "Sprint unavailable"
+		seconds -= 40.0
+	var text := "%s  %d %s" % [message, ceili(seconds), "с" if ru else "s"]
+	if text != _adrenaline_status.text:
+		_adrenaline_status.text = text
 
 
 func _build_haste_indicator(hud_group: Control) -> void:
@@ -1498,6 +1740,15 @@ func _build_admin_scroll(modal: Control) -> void:
 		player_ctrl.batteries = mini(player_ctrl.batteries + 5, 8)
 		show_toast("%s: %d/8" % [RoomsI18n.t("item_battery"), player_ctrl.batteries], 1.8)
 	, Color(0.85, 0.88, 0.94), "adm_bats5")
+	for item: String in RoomScene.CONSUMABLES:
+		var action := "adm_" + item
+		add_cmd.call(RoomsI18n.t(action), func() -> void:
+			if player_ctrl.store_item(item):
+				audio.play_pickup()
+				refresh_inventory()
+			else:
+				show_toast(RoomsI18n.t("inventory_full"), 1.6)
+		, Color(0.85, 0.88, 0.94), action)
 	add_cmd.call("skip +5 rooms", func() -> void: game.call("admin_skip_rooms", 5), Color(0.85, 0.88, 0.94), "adm_skip5")
 	add_cmd.call("skip +10 rooms", func() -> void: game.call("admin_skip_rooms", 10), Color(0.85, 0.88, 0.94), "adm_skip10")
 	add_cmd.call("despawn all monsters", func() -> void:
@@ -2066,6 +2317,7 @@ func toggle_language() -> void:
 
 
 func apply_localization() -> void:
+	refresh_inventory()
 	var set_txt := func(ui_key: String, loc_key: String, args: Array = []) -> void:
 		var n: Variant = ui.get(ui_key)
 		if n is Button:
@@ -2147,7 +2399,7 @@ func apply_localization() -> void:
 	set_txt.call("adm_title", "adm_title")
 	set_txt.call("adm_sub", "adm_sub")
 	set_txt.call("btn_adm_back", "menu_back_arrow")
-	for lk in ["adm_revive", "adm_kill", "adm_heal", "adm_gummy", "adm_bats5", "adm_skip5", "adm_skip10", "adm_despawn", "adm_blackout", "adm_revive_all", "adm_spawn_a60", "adm_spawn_a60p", "adm_spawn_a075", "adm_spawn_a085", "adm_spawn_a160", "adm_place_mine", "adm_spawn_a90", "adm_spawn_a120", "adm_tp_door", "adm_refill", "adm_grant_all"]:
+	for lk in ["adm_revive", "adm_kill", "adm_heal", "adm_gummy", "adm_bats5", "adm_adrenaline", "adm_skip5", "adm_skip10", "adm_despawn", "adm_blackout", "adm_revive_all", "adm_spawn_a60", "adm_spawn_a60p", "adm_spawn_a075", "adm_spawn_a085", "adm_spawn_a160", "adm_place_mine", "adm_spawn_a90", "adm_spawn_a120", "adm_tp_door", "adm_refill", "adm_grant_all"]:
 		set_txt.call("adm_cmd_" + lk, lk)
 
 	# Architect & Spectate & Chat
@@ -2545,6 +2797,7 @@ func chat_set_readonly(ro: bool) -> void:
 
 
 func update_playing_hud(delta: float, hp: int, haste_timer: float, active_modifiers: Dictionary) -> void:
+	update_adrenaline_status()
 	var dmg := ui["dmg_flash"] as ColorRect
 	if dmg.visible:
 		dmg.color.a = maxf(dmg.color.a - delta * 1.4, 0.0)
@@ -2654,5 +2907,5 @@ func _update_mobile_ui() -> void:
 		b_back.visible = false
 		b_light.visible = true
 		b_sprint.visible = true
-		b_gummy.visible = player_ctrl.has_gummy
+		b_gummy.visible = player_ctrl.has_gummy and not player_ctrl.tool_swap_only
 		b_reload.visible = (player_ctrl.active_tool == 0 and player_ctrl.batteries >= 2 and player_ctrl.std_battery < 149.9)

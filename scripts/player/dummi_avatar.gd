@@ -28,6 +28,10 @@ var spot_light: SpotLight3D = null
 var held_flash: Node3D = null
 var held_gummy: Node3D = null
 var held_battery: Node3D = null
+var held_syringe: Node3D
+var held_syringe_plunger: Node3D
+var held_plunger_rest := Vector3.ZERO
+var held_flash_cap: Node3D
 var name_label: Label3D = null
 
 var _torso_rot := Vector3.ZERO
@@ -93,7 +97,7 @@ func setup(assets: RoomAssets = null, bulb_on_mat: Material = null, gummy_on_mat
 		_build_gameplay_attachments(assets, bulb_on_mat, gummy_on_mat)
 
 
-func _build_gameplay_attachments(assets: RoomAssets, bulb_on_mat: Material, gummy_on_mat: Material) -> void:
+func _build_gameplay_attachments(_assets: RoomAssets, _bulb_on_mat: Material, _gummy_on_mat: Material) -> void:
 	var attach_parent: Node3D = self
 	var inv_sc := 1.0
 	if skeleton != null and _b_arm_r >= 0:
@@ -121,33 +125,39 @@ func _build_gameplay_attachments(assets: RoomAssets, bulb_on_mat: Material, gumm
 	spot_light.shadow_enabled = false
 	held.add_child(spot_light)
 
-	held_flash = Node3D.new()
-	held_flash.name = "HeldFlashlight"
+	held_flash = preload("res://assets/models/items/flashlight_tactical.glb").instantiate() as Node3D
 	held.add_child(held_flash)
-	var hf_body := assets.add_cached_cyl(held_flash, "StdBody", Vector3.ZERO, 0.024, 0.22, assets.locker_mat)
-	hf_body.rotation.x = PI * 0.5
-	var hf_bezel := assets.add_cached_cyl(held_flash, "StdBezel", Vector3(0.0, 0.0, -0.12), 0.034, 0.055, assets.metal_mat)
-	hf_bezel.rotation.x = PI * 0.5
-	var hf_lens := assets.add_cached_cyl(held_flash, "StdLens", Vector3(0.0, 0.0, -0.148), 0.028, 0.008, bulb_on_mat if bulb_on_mat != null else assets.lamp_on_mat)
-	hf_lens.rotation.x = PI * 0.5
-
-	held_gummy = Node3D.new()
-	held_gummy.name = "HeldGummy"
-	held_gummy.visible = false
+	held_flash_cap = held_flash.get_node_or_null("TailCap") as Node3D
+	held_gummy = preload("res://assets/models/items/shakerlight_gummy.glb").instantiate() as Node3D
+	held_gummy.hide()
 	held.add_child(held_gummy)
-	assets.add_cached_box(held_gummy, "GumBody", Vector3.ZERO, Vector3(0.068, 0.068, 0.19), assets.gummy_mat, false)
-	assets.add_cached_box(held_gummy, "GumGrip", Vector3(0.0, -0.015, 0.02), Vector3(0.072, 0.045, 0.11), assets.locker_mat, false)
-	var hg_head := assets.add_cached_cyl(held_gummy, "GumHead", Vector3(0.0, 0.0, -0.11), 0.040, 0.05, assets.fridge_mat)
-	hg_head.rotation.x = PI * 0.5
-	var hg_lens := assets.add_cached_cyl(held_gummy, "GumLens", Vector3(0.0, 0.0, -0.136), 0.032, 0.008, gummy_on_mat if gummy_on_mat != null else assets.gummy_mat)
-	hg_lens.rotation.x = PI * 0.5
 
-	held_battery = Node3D.new()
-	held_battery.name = "HeldBattery"
-	held_battery.visible = false
-	held.add_child(held_battery)
-	var hb := assets.add_cached_cyl(held_battery, "Cell", Vector3.ZERO, 0.03, 0.12, assets.battery_mat)
-	hb.rotation.x = PI * 0.5
+	var support := Node3D.new()
+	if skeleton != null and _b_arm_l >= 0:
+		var arm_l_attach := BoneAttachment3D.new()
+		arm_l_attach.bone_name = "ArmL"
+		skeleton.add_child(arm_l_attach)
+		arm_l_attach.add_child(support)
+		support.position = Vector3(0, -1.72, 0.12)
+		support.rotation.x = -PI * 0.5
+		support.scale = Vector3.ONE / DUMMI_SCALE
+	else:
+		add_child(support)
+		support.position = Vector3(-0.42, 1.05, -0.35)
+
+	held_battery = preload("res://assets/models/items/battery_dcell.glb").instantiate() as Node3D
+	held_battery.scale = Vector3.ONE * 2.0
+	held_battery.rotation.z = PI * 0.5
+	held_battery.hide()
+	support.add_child(held_battery)
+	held_syringe = PlayerController.ADRENALINE_MODEL.instantiate() as Node3D
+	held_syringe.scale = Vector3.ONE * 0.027
+	held_syringe.rotation.z = -0.5
+	held_syringe.hide()
+	support.add_child(held_syringe)
+	held_syringe_plunger = held_syringe.find_child("Plunger", true, false) as Node3D
+	if held_syringe_plunger != null:
+		held_plunger_rest = held_syringe_plunger.position
 
 	name_label = Label3D.new()
 	name_label.position = Vector3(0.0, 2.02, 0.0)
@@ -179,20 +189,27 @@ func update_pose(
 	is_door_hand: bool,
 	inter_t: float,
 	show_gummy: bool,
-	is_covering: bool = false
+	is_covering: bool = false,
+	injection: float = 0.0,
+	reload: float = -1.0,
+	pickup: float = 0.0
 ) -> void:
+	var injecting := injection > 0.0
+	var reloading := reload >= 0.0 and reload < PlayerController.RELOAD_DURATION
 	if is_instance_valid(held_battery):
-		held_battery.visible = is_inspecting
-	if is_inspecting:
-		if is_instance_valid(held_flash):
-			held_flash.visible = false
-		if is_instance_valid(held_gummy):
-			held_gummy.visible = false
-	else:
-		if is_instance_valid(held_flash):
-			held_flash.visible = not show_gummy
-		if is_instance_valid(held_gummy):
-			held_gummy.visible = show_gummy
+		var inserting := (reload >= PlayerController.RELOAD_FIRST_INSERT and reload < PlayerController.RELOAD_FIRST_INSERT + 0.50) or (reload >= PlayerController.RELOAD_SECOND_INSERT and reload < PlayerController.RELOAD_SECOND_INSERT + 0.50)
+		held_battery.visible = is_inspecting or inserting
+	if is_instance_valid(held_syringe):
+		held_syringe.visible = injecting
+		if injecting and held_syringe_plunger != null:
+			var elapsed := PlayerController.INJECTION_DURATION - injection
+			held_syringe_plunger.position = held_plunger_rest + Vector3.RIGHT * (1.72 * smoothstep(0.50, 0.72, elapsed))
+	if is_instance_valid(held_flash_cap):
+		held_flash_cap.rotation.x = 1.85 * smoothstep(0.40, 0.64, reload) * (1.0 - smoothstep(PlayerController.RELOAD_CLOSE, 2.85, reload)) if reloading else 0.0
+	if is_instance_valid(held_flash):
+		held_flash.visible = not show_gummy
+	if is_instance_valid(held_gummy):
+		held_gummy.visible = show_gummy
 
 	if skeleton == null:
 		return
@@ -231,20 +248,31 @@ func update_pose(
 		arm_l_rx = -1.48 - clampf(pitch * 0.65, -0.55, 0.55)
 		arm_l_ry = -0.58
 		arm_l_rz = -0.22
+	elif injecting:
+		var elapsed := PlayerController.INJECTION_DURATION - injection
+		var reach := smoothstep(0.0, 0.28, elapsed) * (1.0 - smoothstep(0.94, PlayerController.INJECTION_DURATION, elapsed))
+		arm_l_rx = lerpf(arm_l_rx, -1.78 + 0.38 * smoothstep(0.38, 0.58, elapsed), reach)
+		arm_l_ry = -0.42 * reach
+		arm_l_rz = -0.49 * reach
+	elif reloading or is_inspecting:
+		arm_l_rx = -1.52
+		arm_l_ry = -0.48
+		arm_l_rz = -0.30
+	elif is_door_hand or inter_t > 0.0:
+		var reach := 1.0 if is_door_hand else sin(clampf(inter_t / 0.85, 0.0, 1.0) * PI)
+		arm_l_rx = lerpf(arm_l_rx, -1.48, reach)
+		arm_l_ry = reach * 0.34
 	_arm_l_rot = _arm_l_rot.lerp(Vector3(arm_l_rx, arm_l_ry, arm_l_rz), anim_a)
 
 	var arm_r_rx := -sw * arm_amp - cos(idle_t * 1.5) * 0.055 * (1.0 - wb)
 	var arm_r_ry := 0.0
 	var arm_r_rz := -0.075 - 0.03 * sin(idle_t * 1.8) * (1.0 - wb)
-	if is_inspecting:
-		arm_r_rx = -2.15
-		arm_r_ry = 0.22
-		arm_r_rz = -0.35
-	elif is_door_hand or inter_t > 0.0:
-		var reach := 1.0 if is_door_hand else sin(clampf(inter_t / 0.85, 0.0, 1.0) * PI)
-		arm_r_rx = lerpf(arm_r_rx, -1.48, reach)
-		arm_r_ry = -reach * 0.34
-		arm_r_rz = 0.16 * reach
+	if reloading:
+		arm_r_rx = -1.38 + 0.34 * smoothstep(0.65, 0.86, reload) * (1.0 - smoothstep(0.99, 1.20, reload))
+		arm_r_ry = 0.54
+		arm_r_rz = -0.22
+	elif pickup > 0.0:
+		arm_r_rx = lerpf(arm_r_rx, -1.48, sin(pickup / 0.28 * PI))
 	elif light_on:
 		arm_r_rx = -1.42 - clampf(pitch * 0.78, -0.68, 0.68) - sw * 0.05 * wb
 		arm_r_rz = -0.04

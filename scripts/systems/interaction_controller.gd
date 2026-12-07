@@ -80,32 +80,71 @@ func execute_interact_target(target: Dictionary) -> bool:
 		pull_wall_lever(r_idx, l_idx)
 		return true
 	elif kind == "pickup":
-		var node := target["node"] as Node3D
-		if not is_instance_valid(node) or bool(node.get_meta("picked_up", false)):
+		var pickup: Variant = target.get("node")
+		if not is_instance_valid(pickup) or not pickup is Node3D:
+			return false
+		var node := pickup as Node3D
+		if node.is_queued_for_deletion() or bool(node.get_meta("picked_up", false)):
+			return false
+		var pkind := String(target["pickup_kind"])
+		if pkind in ["gummy", "flashlight"]:
+			return _swap_light_pickup(node, pkind)
+		if pkind != "battery" and not player_ctrl.store_item(pkind):
+			ui_mgr.show_toast(RoomsI18n.t("inventory_full"), 1.5)
 			return false
 		node.set_meta("picked_up", true)
-		var pkind := String(target["pickup_kind"])
 		if pkind == "battery":
 			player_ctrl.batteries += 1
 			player_ctrl.battery_inspect_timer = 2.0
-		elif pkind == "gummy":
-			player_ctrl.equip_gummy()
+		else:
 			player_ctrl.trigger_pickup_anim()
-		elif pkind == "medkit":
-			game.call("heal_player", 45)
-			player_ctrl.trigger_pickup_anim()
+			ui_mgr.refresh_inventory()
 		audio.play_pickup()
 		# Smooth pickup swoop-toward-hand animation before freeing
 		if node is CollisionObject3D:
 			(node as CollisionObject3D).collision_layer = 0
 			(node as CollisionObject3D).collision_mask = 0
-		var hand_target := cam.global_position + cam.global_transform.basis.x * 0.24 - cam.global_transform.basis.y * 0.22 - cam.global_transform.basis.z * 0.28
+		var hand_side := -0.24 if pkind == "battery" else 0.24
+		var hand_target := cam.global_position + cam.global_transform.basis.x * hand_side - cam.global_transform.basis.y * 0.22 - cam.global_transform.basis.z * 0.28
 		var tw := create_tween().set_parallel(true).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_CUBIC)
 		tw.tween_property(node, "global_position", hand_target, 0.14)
 		tw.tween_property(node, "scale", Vector3.ONE * 0.15, 0.14)
 		tw.chain().tween_callback(node.queue_free)
 		return true
 	return false
+
+
+func _swap_light_pickup(pickup: Node3D, kind: String) -> bool:
+	var new_tool := 1 if kind == "gummy" else 0
+	if player_ctrl.is_action_locked() or player_ctrl.pickup_hand_timer > 0.0 or player_ctrl.active_tool == new_tool:
+		return false
+	var old_model := pickup.get_node_or_null("Model") as Node3D
+	if old_model == null:
+		return false
+	var leaving_flashlight := player_ctrl.active_tool == 0
+	var scene := preload("res://assets/models/items/flashlight_tactical.glb") if leaving_flashlight else preload("res://assets/models/items/shakerlight_gummy.glb")
+	var remaining_tool := scene.instantiate() as Node3D
+	remaining_tool.transform = old_model.transform
+	pickup.remove_child(old_model)
+	old_model.queue_free()
+	remaining_tool.name = "Model"
+	pickup.add_child(remaining_tool)
+
+	var charge := float(pickup.get_meta("tool_charge", 100.0 if new_tool == 1 else 150.0))
+	var low_power := bool(pickup.get_meta("tool_low_power", false))
+	pickup.set_meta("tool_charge", player_ctrl.std_battery if leaving_flashlight else player_ctrl.gummy_battery)
+	pickup.set_meta("tool_low_power", leaving_flashlight and player_ctrl.std_low_power)
+	pickup.set_meta("pickup_kind", "flashlight" if leaving_flashlight else "gummy")
+	var ru := RoomsI18n.lang == "ru"
+	pickup.set_meta("pickup_prompt", ("Фонарик" if ru else "Flashlight") if leaving_flashlight else ("Трясосвет" if ru else "Shakerlight"))
+	player_ctrl.swap_held_light(new_tool, charge, low_power)
+	player_ctrl.trigger_pickup_anim()
+	audio.play_pickup()
+
+	var rest_height := remaining_tool.position.y
+	remaining_tool.position.y += 0.11
+	remaining_tool.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN).tween_property(remaining_tool, "position:y", rest_height, 0.18)
+	return true
 
 
 func pull_wall_lever(r_idx: int, l_idx: int, from_remote: bool = false) -> void:
@@ -166,8 +205,8 @@ func _localize_pickup_name(pkind: String, fallback: String) -> String:
 		return RoomsI18n.t("item_battery")
 	if pkind == "gummy":
 		return RoomsI18n.t("item_gummy")
-	if pkind == "medkit":
-		return RoomsI18n.t("item_medkit")
+	if pkind == "adrenaline":
+		return RoomsI18n.t("item_adrenaline")
 	return fallback
 
 

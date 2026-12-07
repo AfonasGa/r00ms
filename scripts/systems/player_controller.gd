@@ -32,8 +32,8 @@ var yaw := 0.0
 var pitch := 0.0
 var cam_roll := 0.0
 var fov := 75.0
-var step_timer := 0.0
-var bob_phase := 0.0
+var gait_strength := 0.0
+var bob_phase := PI * 0.62
 var movement_camera_offset := Vector3.ZERO
 var shake_amount := 0.0
 var revive_heartbeat_timer := 0.0
@@ -45,7 +45,16 @@ var revive_cam_rot := Vector3.ZERO
 # Hand & Door Animations
 var door_hand_timer := 0.0
 var door_hand_slam := false
+const BATTERY_MODEL := preload("res://assets/models/items/battery_dcell.glb")
+const RELOAD_DURATION := 3.15
+const RELOAD_FIRST_INSERT := 1.23
+const RELOAD_SECOND_INSERT := 1.91
+const RELOAD_CLOSE := 2.63
+
 var battery_inspect_timer := 0.0
+var reload_elapsed := -1.0
+var flashlight_cap: Node3D
+var reload_cell: Node3D
 var pickup_hand_timer := 0.0
 var vm_equip_t := 1.0
 var vm_click_jolt := 0.0
@@ -69,6 +78,8 @@ var locker_transition_duration := 1.00
 var locker_exit_face_locker := false
 var locker_exit_from_yaw := 0.0
 var locker_exit_to_yaw := 0.0
+var locker_reach_pivot: Node3D
+var locker_door_start_angle := 0.0
 var locker_cam_from := Vector3.ZERO
 var hiding_kind := "locker"
 var hiding_door_pivot: Node3D = null
@@ -83,6 +94,16 @@ var breach_land_dip := 0.0
 var light_on := true
 var active_tool := 0 # 0 = standard, 1 = gummy
 var has_gummy := false
+const ADRENALINE_MODEL := preload("res://assets/models/items/adrenaline_syringe.glb")
+const INJECTION_DURATION := 1.18
+var adrenaline_time := 0.0
+var injection_time := 0.0
+var injection_overdose := false
+var injection_model: Node3D
+var syringe_plunger: Node3D
+var plunger_rest := Vector3.ZERO
+var inventory: Array[String] = ["", "", ""]
+var tool_swap_only := false
 var std_battery := 150.0
 var gummy_battery := 100.0
 var _flashlight_before_switch := true
@@ -109,6 +130,8 @@ var vm_bulb_on_mat: StandardMaterial3D
 var vm_bulb_off_mat: StandardMaterial3D
 var vm_gummy_on_mat: StandardMaterial3D
 var anim_hand: Node3D = null
+var interaction_hand_model: Node3D
+var door_hand_model: Node3D
 var cover_hand: Node3D = null
 var held_battery: Node3D = null
 var ambient_dust: CPUParticles3D = null
@@ -214,7 +237,7 @@ func set_dust_enabled(en: bool) -> void:
 
 
 func is_action_locked(include_door_hand: bool = true) -> bool:
-	return locker_transition_t < 1.0 or (include_door_hand and door_hand_timer > 0.0) or battery_inspect_timer > 0.0 or bool(game.call("mine_survival_active"))
+	return locker_transition_t < 1.0 or (include_door_hand and door_hand_timer > 0.0) or battery_inspect_timer > 0.0 or injection_time > 0.0 or reload_elapsed >= 0.0 or bool(game.call("mine_survival_active"))
 
 
 func build_viewmodel() -> void:
@@ -222,7 +245,7 @@ func build_viewmodel() -> void:
 	vm_bulb_on_mat.albedo_color = Color(1.0, 0.96, 0.86)
 	vm_bulb_on_mat.emission_enabled = true
 	vm_bulb_on_mat.emission = Color(1.0, 0.95, 0.82)
-	vm_bulb_on_mat.emission_energy_multiplier = 2.4
+	vm_bulb_on_mat.emission_energy_multiplier = 0.7
 
 	vm_bulb_off_mat = StandardMaterial3D.new()
 	vm_bulb_off_mat.albedo_color = Color(0.22, 0.24, 0.28)
@@ -232,105 +255,102 @@ func build_viewmodel() -> void:
 	vm_gummy_on_mat.albedo_color = Color(0.32, 1.0, 0.52)
 	vm_gummy_on_mat.emission_enabled = true
 	vm_gummy_on_mat.emission = Color(0.28, 1.0, 0.48)
-	vm_gummy_on_mat.emission_energy_multiplier = 2.6
+	vm_gummy_on_mat.emission_energy_multiplier = 0.8
 
 	vm_holder = Node3D.new()
 	vm_holder.position = Vector3(0.24, -0.21, -0.34)
 	cam.add_child(vm_holder)
 
-	# Standard tactical metal flashlight model
-	vm_std = Node3D.new()
+	vm_std = preload("res://assets/models/items/flashlight_tactical.glb").instantiate() as Node3D
 	vm_holder.add_child(vm_std)
-	var body := assets.add_cached_cyl(vm_std, "StdBody", Vector3.ZERO, 0.024, 0.22, assets.locker_mat)
-	body.rotation.x = PI * 0.5
-	var grip := assets.add_cached_cyl(vm_std, "StdGrip", Vector3(0.0, 0.0, 0.02), 0.026, 0.11, assets.ceiling_mat)
-	grip.rotation.x = PI * 0.5
-	var head := assets.add_cached_cyl(vm_std, "StdBezel", Vector3(0.0, 0.0, -0.12), 0.034, 0.055, assets.metal_mat)
-	head.rotation.x = PI * 0.5
-	vm_std_bulb = assets.add_cached_cyl(vm_std, "StdLens", Vector3(0.0, 0.0, -0.148), 0.028, 0.008, vm_bulb_on_mat)
-	vm_std_bulb.rotation.x = PI * 0.5
-	assets.add_cached_box(vm_std, "StdBtn", Vector3(0.0, 0.025, -0.04), Vector3(0.016, 0.012, 0.024), assets.medkit_mat, false)
+	vm_std_bulb = vm_std.get_node("Emitter") as MeshInstance3D
+	flashlight_cap = vm_std.get_node("TailCap") as Node3D
+	reload_cell = BATTERY_MODEL.instantiate() as Node3D
+	reload_cell.hide()
+	reload_cell.rotation.x = -PI * 0.5
+	vm_std.add_child(reload_cell)
 
-	# Emerald Gummy / Shaker Flashlight model
-	vm_gummy = Node3D.new()
-	vm_gummy.visible = false
+	vm_gummy = preload("res://assets/models/items/shakerlight_gummy.glb").instantiate() as Node3D
+	vm_gummy.hide()
 	vm_holder.add_child(vm_gummy)
-	assets.add_cached_box(vm_gummy, "GumBody", Vector3.ZERO, Vector3(0.068, 0.068, 0.19), assets.gummy_mat, false)
-	assets.add_cached_box(vm_gummy, "GumGrip", Vector3(0.0, -0.015, 0.02), Vector3(0.072, 0.045, 0.11), assets.locker_mat, false)
-	var gum_head := assets.add_cached_cyl(vm_gummy, "GumHead", Vector3(0.0, 0.0, -0.11), 0.040, 0.05, assets.fridge_mat)
-	gum_head.rotation.x = PI * 0.5
-	vm_gummy_bulb = assets.add_cached_cyl(vm_gummy, "GumLens", Vector3(0.0, 0.0, -0.136), 0.032, 0.008, vm_gummy_on_mat)
-	vm_gummy_bulb.rotation.x = PI * 0.5
+	vm_gummy_bulb = vm_gummy.get_node("Emitter") as MeshInstance3D
 
-	# Dummi-styled First-Person Right Arm (replaces old Roblox Noob arm!)
+	var grip_model := preload("res://assets/models/player/fp_tool_grip.glb")
+	var flashlight_grip := grip_model.instantiate() as Node3D
+	flashlight_grip.position = Vector3(0.019, 0.008, -0.015)
+	vm_std.add_child(flashlight_grip)
+
+	var shaker_grip := grip_model.instantiate() as Node3D
+	shaker_grip.scale = Vector3(1.25, 1.24, 1.0)
+	shaker_grip.position = Vector3(0.023, 0.011, -0.015)
+	vm_gummy.add_child(shaker_grip)
+
 	anim_hand = Node3D.new()
-	anim_hand.name = "DummiHand"
-	anim_hand.visible = false
+	interaction_hand_model = preload("res://assets/models/player/fp_reach_hand.glb").instantiate() as Node3D
+	anim_hand.add_child(interaction_hand_model)
+	door_hand_model = preload("res://assets/models/player/fp_left_reach.glb").instantiate() as Node3D
+	door_hand_model.hide()
+	anim_hand.add_child(door_hand_model)
+	anim_hand.name = "InteractionHand"
+	anim_hand.hide()
 	cam.add_child(anim_hand)
-	var dummi_arm_mat := StandardMaterial3D.new()
-	dummi_arm_mat.albedo_color = Color(0.92, 0.90, 0.85)
-	dummi_arm_mat.roughness = 0.78
-	dummi_arm_mat.emission_enabled = true
-	dummi_arm_mat.emission = Color(0.85, 0.83, 0.78)
-	dummi_arm_mat.emission_energy_multiplier = 0.08
-	var arm_cyl := assets.add_cached_cyl(anim_hand, "DummiArmR", Vector3(0.0, 0.0, -0.24), 0.055, 0.50, dummi_arm_mat)
-	arm_cyl.rotation.x = PI * 0.5
-	var hand_cap := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 0.058
-	sph.height = 0.116
-	sph.radial_segments = 12
-	sph.rings = 8
-	hand_cap.mesh = sph
-	hand_cap.material_override = dummi_arm_mat
-	hand_cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	hand_cap.position = Vector3(0.0, 0.0, -0.49)
-	anim_hand.add_child(hand_cap)
 
-	held_battery = Node3D.new()
+	held_battery = BATTERY_MODEL.instantiate() as Node3D
 	held_battery.name = "HeldBattery"
-	held_battery.visible = false
-	held_battery.position = Vector3(0.02, 0.05, -0.28)
-	held_battery.rotation = Vector3(0.35, 0.15, 0.45)
+	held_battery.hide()
+	held_battery.position = Vector3(0.012, 0.043, -0.487)
+	held_battery.rotation = Vector3(0.22, 0.14, 1.28)
+	held_battery.scale = Vector3.ONE * 2.0
 	anim_hand.add_child(held_battery)
-	assets.add_cached_cyl(held_battery, "Cell", Vector3.ZERO, 0.032, 0.11, assets.locker_mat)
-	assets.add_cached_cyl(held_battery, "GlowBand", Vector3(0.0, 0.02, 0.0), 0.034, 0.028, assets.battery_mat)
-	assets.add_cached_cyl(held_battery, "TopCap", Vector3(0.0, 0.052, 0.0), 0.033, 0.016, assets.plaque_yellow_mat)
-	assets.add_cached_cyl(held_battery, "Nub", Vector3(0.0, 0.065, 0.0), 0.012, 0.012, assets.fridge_mat)
 
-	# Second (Left) Dummi Hand for covering the Gummy Shakerlight lens against A-075!
-	cover_hand = Node3D.new()
-	cover_hand.name = "DummiCoverHandL"
-	cover_hand.visible = false
+	cover_hand = preload("res://assets/models/player/fp_cover_hand.glb").instantiate() as Node3D
+	cover_hand.name = "CoverHand"
+	cover_hand.hide()
 	cam.add_child(cover_hand)
-	var cov_arm := assets.add_cached_cyl(cover_hand, "CoverArmL", Vector3(-0.20, -0.02, 0.04), 0.052, 0.44, dummi_arm_mat)
-	cov_arm.rotation.z = PI * 0.46
-	cov_arm.rotation.y = -0.15
-	var cov_palm_mesh := MeshInstance3D.new()
-	var cov_sph := SphereMesh.new()
-	cov_sph.radius = 0.058
-	cov_sph.height = 0.116
-	cov_sph.radial_segments = 12
-	cov_sph.rings = 8
-	cov_palm_mesh.mesh = cov_sph
-	cov_palm_mesh.material_override = dummi_arm_mat
-	cov_palm_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cov_palm_mesh.position = Vector3(0.015, 0.0, 0.0)
-	cov_palm_mesh.scale = Vector3(1.12, 0.95, 0.72)
-	cover_hand.add_child(cov_palm_mesh)
+
+	for model in [vm_std, vm_gummy, anim_hand, cover_hand]:
+		var meshes: Array[Node] = model.find_children("*", "MeshInstance3D", true, false)
+		if model is MeshInstance3D:
+			meshes.append(model)
+		for part in meshes:
+			var mesh := part as MeshInstance3D
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mesh.layers = 2
+
+	flashlight.light_cull_mask &= ~2
+	injection_model = ADRENALINE_MODEL.instantiate() as Node3D
+	injection_model.scale = Vector3.ONE * 0.027
+	injection_model.hide()
+	cam.add_child(injection_model)
+	for mesh: MeshInstance3D in injection_model.find_children("*", "MeshInstance3D", true, false):
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.layers = 2
+	syringe_plunger = injection_model.find_child("Plunger", true, false) as Node3D
+	if syringe_plunger != null:
+		plunger_rest = syringe_plunger.position
 
 
 func is_light_exposed() -> bool:
 	if is_hiding:
 		return false
 	if active_tool == 0:
-		return light_on and std_battery > 0.05
+		return light_on and std_battery > 0.05 and reload_elapsed < 0.0
 	if not has_gummy or gummy_battery <= 0.05:
 		return false
 	return not is_covering_gummy
 
 
 func reset_for_run(start_room: int = 0) -> void:
+	inventory.fill("")
+	adrenaline_time = 0.0
+	injection_time = 0.0
+	injection_overdose = false
+	if injection_model != null:
+		injection_model.hide()
+	locker_reach_pivot = null
+	_cancel_flashlight_reload()
+	bob_phase = PI * 0.62
+	gait_strength = 0.0
 	stamina = 1.0
 	stamina_regen_delay = 0.0
 	exhausted = false
@@ -364,6 +384,7 @@ func reset_for_run(start_room: int = 0) -> void:
 	active_tool = 0
 	_flashlight_before_switch = true
 	has_gummy = false
+	tool_swap_only = false
 	std_battery = 150.0
 	gummy_battery = 100.0
 	batteries = 0
@@ -416,11 +437,30 @@ func reset_for_run(start_room: int = 0) -> void:
 func equip_gummy() -> void:
 	has_gummy = true
 	gummy_battery = 100.0
-	set_active_tool(1)
+	_change_active_tool(1)
 
 
 func set_active_tool(tool_idx: int) -> void:
-	if tool_idx not in [0, 1] or tool_idx == active_tool or (tool_idx == 1 and not has_gummy):
+	if tool_swap_only or reload_elapsed >= 0.0 or tool_idx not in [0, 1] or tool_idx == active_tool or (tool_idx == 1 and not has_gummy):
+		return
+	_change_active_tool(tool_idx)
+
+
+func swap_held_light(tool_idx: int, charge: float, low_power: bool) -> void:
+	tool_swap_only = true
+	has_gummy = tool_idx == 1
+	if tool_idx == 1:
+		gummy_battery = charge
+	else:
+		std_battery = charge
+		std_low_power = low_power
+		std_low_power_regen = 0.0
+		std_low_flicker_t = 0.0
+	_change_active_tool(tool_idx)
+
+
+func _change_active_tool(tool_idx: int) -> void:
+	if tool_idx == active_tool:
 		return
 	if tool_idx == 1:
 		_flashlight_before_switch = light_on
@@ -460,6 +500,8 @@ func process_a075_blind_death_pose(delta: float, prog: float) -> void:
 		vm_holder.position = vm_holder.position.lerp(Vector3(0.42, -0.58, -0.18), clampf(1.0 - exp(-10.0 * delta), 0.0, 1.0))
 	if anim_hand != null:
 		anim_hand.visible = true
+		interaction_hand_model.show()
+		door_hand_model.hide()
 		anim_hand.position = anim_hand.position.lerp(Vector3(0.10, -0.02, -0.22), clampf(1.0 - exp(-14.0 * delta), 0.0, 1.0))
 		anim_hand.rotation = anim_hand.rotation.lerp(Vector3(0.32, 0.58, -0.45), clampf(1.0 - exp(-14.0 * delta), 0.0, 1.0))
 	if cover_hand != null:
@@ -509,20 +551,115 @@ func toggle_flashlight(entities: EntityDirector, ui_mgr: UIManager) -> void:
 			audio.play_flashlight_low_power()
 
 
-func try_reload_flashlight(ui_mgr: UIManager) -> void:
-	if is_action_locked() or active_tool != 0:
+func try_reload_flashlight(_ui_mgr: UIManager) -> void:
+	if is_hiding or is_action_locked() or active_tool != 0:
 		return
 	if std_battery >= 149.9 and not std_low_power:
 		return
 	if batteries < 2:
 		return
-	batteries -= 2
-	std_battery = 150.0
-	std_low_power = false
-	std_low_power_regen = 0.0
-	std_low_flicker_t = 0.0
-	vm_equip_t = 0.0
-	audio.play_pickup()
+	reload_elapsed = 0.0
+
+
+func _cancel_flashlight_reload() -> void:
+	reload_elapsed = -1.0
+	if flashlight_cap != null:
+		flashlight_cap.rotation.x = 0.0
+		reload_cell.hide()
+
+
+func _animate_flashlight_reload(delta: float) -> void:
+	var previous := reload_elapsed
+	reload_elapsed = minf(reload_elapsed + delta, RELOAD_DURATION)
+	var t := reload_elapsed
+	var lift := smoothstep(0.0, 0.30, t) * (1.0 - smoothstep(2.87, RELOAD_DURATION, t))
+	var dump := smoothstep(0.65, 0.86, t) * (1.0 - smoothstep(0.99, 1.20, t))
+	var tap := sin(smoothstep(0.78, 0.97, t) * TAU) * 0.10
+	vm_holder.position = vm_holder.position.lerp(Vector3(0.12, -0.145 - dump * 0.025, -0.42), lift)
+	vm_holder.rotation = vm_holder.rotation.lerp(Vector3(0.18 + dump * 0.72 + tap, -0.78, 0.12), lift)
+
+	var open_amount := smoothstep(0.40, 0.64, t) * (1.0 - smoothstep(RELOAD_CLOSE, 2.85, t))
+	flashlight_cap.rotation.x = 1.85 * open_amount
+	if (previous < 0.40 and t >= 0.40) or (previous < 2.85 and t >= 2.85):
+		audio.play_flashlight_click()
+	if previous < 0.84 and t >= 0.84:
+		_drop_spent_battery(-1.0)
+	if previous < 0.94 and t >= 0.94:
+		_drop_spent_battery(1.0)
+
+	var rest := Vector3(-0.25, -0.39, -0.24)
+	var palm := rest
+	var reaching := false
+	var cap_tab := cam.to_local(flashlight_cap.to_global(Vector3(0.0, 0.037, 0.015)))
+	if t < 0.78:
+		var grasp := smoothstep(0.20, 0.40, t) * (1.0 - smoothstep(0.64, 0.78, t))
+		palm = rest.lerp(cap_tab, grasp)
+		reaching = grasp > 0.015
+	elif t >= 2.48:
+		var grasp := smoothstep(2.48, RELOAD_CLOSE, t) * (1.0 - smoothstep(2.85, 3.04, t))
+		palm = rest.lerp(cap_tab, grasp)
+		reaching = grasp > 0.015
+
+	var second := t >= RELOAD_SECOND_INSERT
+	var insert_start := RELOAD_SECOND_INSERT if second else RELOAD_FIRST_INSERT
+	var insert_t := t - insert_start
+	var slot_x := 0.006 if second else -0.006
+	var mouth := Vector3(slot_x, 0.0, 0.147)
+	var seated := Vector3(slot_x, 0.0, 0.077)
+	reload_cell.visible = insert_t >= 0.0 and insert_t < 0.50
+	if reload_cell.visible:
+		var approach := smoothstep(0.0, 0.27, insert_t)
+		var push := smoothstep(0.27, 0.50, insert_t)
+		var align := Vector3(slot_x - 0.09, -0.17, 0.245).lerp(mouth, approach)
+		reload_cell.position = align.lerp(seated, push)
+		reload_cell.rotation = Vector3(lerpf(-1.04, -PI * 0.5, approach), 0.0, lerpf(-0.36, 0.0, approach))
+		palm = cam.to_local(reload_cell.global_position) + Vector3(-0.014, -0.025, 0.018)
+		reaching = true
+	elif insert_t >= 0.50 and insert_t < 0.57:
+		palm = (cam.to_local(vm_std.to_global(mouth)) + Vector3(-0.014, -0.025, 0.018)).lerp(rest, smoothstep(0.50, 0.57, insert_t))
+		reaching = true
+	if (previous < RELOAD_FIRST_INSERT + 0.50 and t >= RELOAD_FIRST_INSERT + 0.50) or (previous < RELOAD_SECOND_INSERT + 0.50 and t >= RELOAD_SECOND_INSERT + 0.50):
+		audio.play_flashlight_click()
+
+	if reaching:
+		_pose_left_reach(palm)
+	else:
+		anim_hand.hide()
+
+	if t >= RELOAD_DURATION:
+		batteries -= 2
+		std_battery = 150.0
+		std_low_power = false
+		std_low_power_regen = 0.0
+		std_low_flicker_t = 0.0
+		_cancel_flashlight_reload()
+
+
+func _drop_spent_battery(side: float) -> void:
+	var room := room_mgr.room_by_idx.get(room_mgr.current_room_idx) as RoomScene
+	if room == null:
+		return
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.008
+	shape.height = 0.055
+	var cell := RigidBody3D.new()
+	cell.collision_layer = 0
+	cell.collision_mask = 1
+	cell.contact_monitor = true
+	cell.max_contacts_reported = 1
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	cell.add_child(collider)
+	cell.add_child(BATTERY_MODEL.instantiate())
+	room.add_child(cell)
+	room.register_dynamic_node(cell)
+	cell.global_transform = vm_std.global_transform * Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(side * 0.006, 0.0, 0.129))
+	cell.linear_velocity = vm_std.global_basis.z * 0.60 + cam.global_basis.x * side * 0.09
+	cell.angular_velocity = Vector3(5.5, side * 2.0, 4.0)
+	cell.body_entered.connect(func(_body: Node) -> void: audio.play_battery_drop(cell.global_position), CONNECT_ONE_SHOT)
+	var lifetime := cell.create_tween()
+	lifetime.tween_interval(8.0)
+	lifetime.tween_callback(cell.queue_free)
 
 
 func try_shake_gummy(amount: float = 10.0) -> void:
@@ -555,6 +692,7 @@ func enter_locker(r_idx: int, l_idx: int, entities: EntityDirector, ui_mgr: UIMa
 	hiding_locker_idx = l_idx
 	hiding_kind = String(locker_data.get("kind", "locker"))
 	hiding_door_pivot = locker_data.get("door_pivot") as Node3D
+	locker_reach_pivot = hiding_door_pivot
 	hiding_door_lifted = false
 	a085_grab_locked = false
 	hide_time = 0.0
@@ -587,12 +725,8 @@ func enter_locker(r_idx: int, l_idx: int, entities: EntityDirector, ui_mgr: UIMa
 	locker_eye = gt * eye_loc
 	locker_exit = gt * exit_loc
 
-	if is_instance_valid(hiding_door_pivot):
-		var dp := hiding_door_pivot
-		var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		tw.tween_property(dp, "rotation:y", -PI * 0.64, 0.28)
-		tw.tween_interval(0.40)
-		tw.tween_property(dp, "rotation:y", -0.05, 0.32)
+	if is_instance_valid(locker_reach_pivot):
+		locker_door_start_angle = locker_reach_pivot.rotation.y
 
 	if hiding_kind == "under_desk":
 		audio.play_desk_crawl(true)
@@ -610,6 +744,7 @@ func exit_locker(face_locker: bool, entities: EntityDirector) -> void:
 	var prev_kind := hiding_kind
 	var prev_door_pivot := hiding_door_pivot
 	var was_door_lifted := hiding_door_lifted
+	locker_reach_pivot = null if was_door_lifted else prev_door_pivot
 	var prev_room_idx := hiding_room_idx
 	var prev_locker_idx := hiding_locker_idx
 	locker_cam_from = cam.global_position
@@ -647,16 +782,8 @@ func exit_locker(face_locker: bool, entities: EntityDirector) -> void:
 	if vm_holder != null:
 		vm_holder.visible = true
 
-	if is_instance_valid(prev_door_pivot) and not was_door_lifted:
-		var tw := create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		if face_locker:
-			tw.tween_property(prev_door_pivot, "rotation:y", -PI * 0.62, 0.21)
-			tw.tween_interval(0.21)
-			tw.tween_property(prev_door_pivot, "rotation:y", 0.0, 0.28)
-		else:
-			tw.tween_property(prev_door_pivot, "rotation:y", -PI * 0.64, 0.30)
-			tw.tween_interval(0.32)
-			tw.tween_property(prev_door_pivot, "rotation:y", 0.0, 0.38)
+	if is_instance_valid(locker_reach_pivot):
+		locker_door_start_angle = locker_reach_pivot.rotation.y
 
 	if prev_kind == "under_desk":
 		audio.play_desk_crawl(false)
@@ -667,6 +794,9 @@ func exit_locker(face_locker: bool, entities: EntityDirector) -> void:
 
 
 func force_leave_hiding_for_warp(entities: EntityDirector, ui_mgr: UIManager) -> void:
+	if is_instance_valid(locker_reach_pivot):
+		locker_reach_pivot.rotation.y = 0.0
+	locker_reach_pivot = null
 	locker_transition_t = 1.0
 	locker_transition_entering = false
 	door_hand_timer = 0.0
@@ -749,7 +879,63 @@ func force_eject_from_locker_breach(launch_vel: Vector3, ui_mgr: UIManager, enti
 	light_on = true if active_tool == 1 else was_light_before_hide
 
 
+func store_item(kind: String) -> bool:
+	if kind != "adrenaline":
+		return false
+	var slot := inventory.find("")
+	if slot < 0:
+		return false
+	inventory[slot] = kind
+	return true
+
+
+func use_inventory_slot(slot: int) -> bool:
+	if slot < 0 or slot >= inventory.size() or is_hiding or is_action_locked():
+		return false
+	if inventory[slot] != "adrenaline":
+		return false
+	inventory[slot] = ""
+	injection_overdose = adrenaline_time > 0.0
+	injection_time = INJECTION_DURATION
+	audio.play_pickup()
+	return true
+
+
+func advance_injection(delta: float) -> void:
+	adrenaline_time = maxf(adrenaline_time - delta, 0.0)
+	if injection_time <= 0.0:
+		return
+	var before := injection_time
+	injection_time = maxf(injection_time - delta, 0.0)
+	if before > 0.48 and injection_time <= 0.48:
+		audio.play_flashlight_click()
+		if injection_overdose:
+			game.call("adrenaline_overdose")
+			return
+		adrenaline_time = 60.0
+		stamina = 1.0
+		exhausted = false
+
+
+func _pose_injection() -> void:
+	injection_model.visible = injection_time > 0.0
+	if injection_time <= 0.0:
+		return
+	var t := INJECTION_DURATION - injection_time
+	var lift := smoothstep(0.0, 0.28, t)
+	var press := smoothstep(0.38, 0.58, t)
+	var recover := smoothstep(0.94, INJECTION_DURATION, t)
+	var hand := Vector3(-0.25, -0.49, -0.25).lerp(Vector3(-0.13, -0.16, -0.44), lift)
+	hand = hand.lerp(Vector3(0.035, -0.31, -0.35), press).lerp(Vector3(-0.24, -0.51, -0.25), recover)
+	_pose_left_reach(hand)
+	injection_model.position = hand + Vector3(0.02, 0.024, -0.012)
+	injection_model.rotation = Vector3(0.12, -0.55 + press * 0.23, -0.26 - press * 0.40)
+	if syringe_plunger != null:
+		syringe_plunger.position = plunger_rest + Vector3.RIGHT * (1.72 * smoothstep(0.50, 0.72, t))
+
+
 func process_flashlight(delta: float, active_modifiers: Dictionary, entities: EntityDirector, ui_mgr: UIManager, rng: RandomNumberGenerator) -> void:
+	advance_injection(delta)
 	if admin.inf_battery and admin.is_active(active_modifiers, net):
 		std_battery = 150.0
 		gummy_battery = 100.0
@@ -764,7 +950,7 @@ func process_flashlight(delta: float, active_modifiers: Dictionary, entities: En
 		light_on = true
 
 	var has_charge := (std_battery > 0.0) if active_tool == 0 else (gummy_battery > 0.05)
-	var is_lit := light_on and has_charge
+	var is_lit := light_on and has_charge and reload_elapsed < 0.0
 	if is_lit:
 		var power_mult := 1.0
 		if active_tool == 0:
@@ -825,6 +1011,7 @@ func process_flashlight(delta: float, active_modifiers: Dictionary, entities: En
 
 func process_movement(delta: float, active_modifiers: Dictionary, chat_open: bool, entities: EntityDirector, rng: RandomNumberGenerator) -> void:
 	movement_camera_offset = Vector3.ZERO
+	gait_strength *= exp(-16.0 * delta)
 	if entities.a075_active and entities.a075_phase == 3:
 		player_body.velocity = Vector3.ZERO
 		is_sprinting = false
@@ -870,8 +1057,10 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 		return
 
 	var moving := inp.length_squared() > 0.01
-	var inf_stam := admin.inf_stamina and adm_on
-	var wants_sprint := (Input.is_key_pressed(KEY_SHIFT) or mobile_sprint_held) and moving and (not exhausted) and (stamina > 0.01 or inf_stam)
+	var boosted := adrenaline_time > 50.0
+	var recovery := adrenaline_time > 40.0 and not boosted
+	var inf_stam := (admin.inf_stamina and adm_on) or boosted
+	var wants_sprint := (Input.is_key_pressed(KEY_SHIFT) or mobile_sprint_held) and moving and not recovery and (not exhausted) and (stamina > 0.01 or inf_stam)
 	is_sprinting = wants_sprint
 	if inf_stam:
 		stamina = 1.0
@@ -904,16 +1093,17 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 
 	var speed := 3.7
 	if wants_sprint:
-		speed = 6.2
+		speed = 8.45 if boosted else 6.2
 	elif exhausted:
 		speed = 2.8
 	if is_shaking_gummy:
 		speed *= 0.5
 	if adm_on:
 		speed *= admin.speed_mult
-	var dir := (player_body.transform.basis * Vector3(inp.x, 0.0, inp.y)).normalized()
+	var dir := player_body.transform.basis * Vector3(inp.x, 0.0, inp.y)
 
-	if breach_knockback_t > 0.0:
+	var knocked_back := breach_knockback_t > 0.0
+	if knocked_back:
 		breach_knockback_t = maxf(breach_knockback_t - delta, 0.0)
 		var kb_drag := 1.15 if not player_body.is_on_floor() else 4.2
 		player_body.velocity.x = lerpf(player_body.velocity.x, 0.0, minf(delta * kb_drag, 1.0))
@@ -926,9 +1116,12 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 				shake_amount = maxf(shake_amount, 0.24)
 			player_body.velocity.y = 0.0
 	else:
-		var accel_factor := 1.65 if bool(active_modifiers.get("wet_floor", false)) else 11.0
-		player_body.velocity.x = lerpf(player_body.velocity.x, dir.x * speed, minf(delta * accel_factor, 1.0))
-		player_body.velocity.z = lerpf(player_body.velocity.z, dir.z * speed, minf(delta * accel_factor, 1.0))
+		var accel_factor := 15.0 if moving else 22.0
+		if bool(active_modifiers.get("wet_floor", false)):
+			accel_factor = 1.65
+		var response := 1.0 - exp(-accel_factor * delta)
+		player_body.velocity.x = lerpf(player_body.velocity.x, dir.x * speed, response)
+		player_body.velocity.z = lerpf(player_body.velocity.z, dir.z * speed, response)
 		if not player_body.is_on_floor():
 			player_body.velocity.y -= 18.0 * delta
 		else:
@@ -937,15 +1130,17 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 	breach_land_dip = lerpf(breach_land_dip, 0.0, clampf(1.0 - exp(-5.5 * delta), 0.0, 1.0))
 	player_body.move_and_slide()
 
-	var horiz_spd := Vector2(player_body.velocity.x, player_body.velocity.z).length()
-	if horiz_spd > 0.7:
-		bob_phase += delta * (10.5 if wants_sprint else 6.8) * (0.65 if is_shaking_gummy else 1.0)
-		step_timer -= delta * (1.42 if wants_sprint else 0.90) * (0.55 if is_shaking_gummy else 1.0)
-		if step_timer <= 0.0:
-			step_timer = 0.48
-			audio.play_step(wants_sprint, _detect_floor_surface())
-	else:
-		bob_phase = lerpf(bob_phase, 0.0, delta * 5.0)
+	var travel := player_body.get_position_delta()
+	var ground_distance := Vector2(travel.x, travel.z).length()
+	if player_body.is_on_floor() and not knocked_back and ground_distance > delta * 0.25:
+		gait_strength = smoothstep(0.25, 3.7, ground_distance / delta)
+		var step_length := 2.0 if wants_sprint else 1.7
+		var next_phase := bob_phase + ground_distance * PI / step_length
+		if floori(next_phase / PI) > floori(bob_phase / PI):
+			audio.play_step(wants_sprint, _detect_floor_surface(), gait_strength)
+		bob_phase = fposmod(next_phase, TAU)
+	elif gait_strength < 0.03:
+		bob_phase = PI * 0.62
 
 	shake_amount = maxf(shake_amount - delta * 0.14, 0.0)
 	var shake_off := Vector3(
@@ -953,7 +1148,7 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 		rng.randf_range(-shake_amount, shake_amount),
 		0.0
 	)
-	var bob_y := sin(bob_phase) * 0.021 * smoothstep(0.7, 2.8, horiz_spd) if settings.head_bob_enabled else 0.0
+	var bob_y := -absf(sin(bob_phase)) * 0.024 * gait_strength if settings.head_bob_enabled else 0.0
 	var breath_bob := sin(float(Time.get_ticks_msec()) * 0.0055) * 0.012 if exhausted and settings.head_bob_enabled else 0.0
 	if locker_transition_t >= 1.0:
 		movement_camera_offset = Vector3(0.0, -breach_land_dip + bob_y + breath_bob, 0.0) + shake_off * 0.60
@@ -985,6 +1180,10 @@ var is_spectating_mode := false
 func set_spectating(spectating: bool) -> void:
 	is_spectating_mode = spectating
 	if spectating:
+		injection_time = 0.0
+		if injection_model != null:
+			injection_model.hide()
+		_cancel_flashlight_reload()
 		if vm_holder != null:
 			vm_holder.visible = false
 		if anim_hand != null:
@@ -1041,8 +1240,10 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 		revive_cam_offset = Vector3.ZERO
 		revive_cam_rot = Vector3.ZERO
 
+	var exiting_locker := not is_hiding and not locker_transition_entering and locker_transition_t < 1.0
 	var look_alpha := 1.0 - exp(-18.0 * delta)
-	yaw = lerpf(yaw, target_yaw, look_alpha)
+	if not exiting_locker:
+		yaw = lerpf(yaw, target_yaw, look_alpha)
 	pitch = lerpf(pitch, target_pitch, look_alpha)
 	hide_yaw_offset = lerpf(hide_yaw_offset, target_hide_yaw, look_alpha)
 	hide_pitch_offset = lerpf(hide_pitch_offset, target_hide_pitch, look_alpha)
@@ -1095,25 +1296,6 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 			var prev_t := maxf(locker_transition_t - delta / maxf(locker_transition_duration, 0.05), 0.0)
 			if locker_transition_t >= 0.72 and prev_t < 0.72 and active_tool == 0:
 				light_on = false
-		if anim_hand != null:
-			if hiding_kind != "under_desk" and locker_transition_t < 0.98:
-				anim_hand.visible = true
-				var p := locker_transition_t
-				if p < 0.30:
-					var rp := ease(p / 0.30, 0.35)
-					anim_hand.position = Vector3(0.36, -0.26, -0.02).lerp(Vector3(0.14, -0.14, -0.16), rp)
-					anim_hand.rotation = Vector3(0.05, 0.18 * rp, -0.14 * rp)
-				elif p < 0.65:
-					var sp := (p - 0.30) / 0.35
-					anim_hand.position = Vector3(0.14, -0.14, -0.16).lerp(Vector3(-0.08, -0.12, -0.12), sin(sp * PI * 0.5))
-					anim_hand.rotation = Vector3(0.0, 0.36 * sp, -0.10)
-				else:
-					var cp := (p - 0.65) / 0.35
-					var swing := sin(cp * PI)
-					anim_hand.position = Vector3(0.22, -0.16, -0.04).lerp(Vector3(0.34, -0.30, 0.04), cp) + Vector3(-0.18 * swing, 0.04 * swing, -0.12 * swing)
-					anim_hand.rotation = Vector3(0.06 * swing, 0.26 * swing - 0.12 * cp, -0.10 * swing)
-			else:
-				anim_hand.visible = false
 		if vm_holder != null:
 			vm_holder.visible = (locker_transition_t >= 0.94 and (light_on or shaking_gummy))
 			if vm_holder.visible:
@@ -1151,8 +1333,8 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 					lerpf(locker_cam_from.z, locker_eye.z, t_xz)
 				) + hide_shake
 			else:
-				var move_p := clampf((locker_transition_t - 0.14) / 0.72, 0.0, 1.0)
-				cam.global_position = locker_cam_from.lerp(locker_eye, ease(move_p, 0.28)) + hide_shake
+				var move_p := smoothstep(0.28, 0.90, locker_transition_t)
+				cam.global_position = locker_cam_from.lerp(locker_eye, move_p) + hide_shake
 			if lock_mask != null:
 				lock_mask.color = Color(0.0, 0.0, 0.0, lerpf(0.0, max_mask, t_ease))
 				lock_mask.visible = (lock_mask.color.a > 0.004)
@@ -1163,10 +1345,12 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 				lock_mask.color = Color(0.0, 0.0, 0.0, cur_a)
 				lock_mask.visible = (cur_a > 0.004)
 	else:
-		if locker_transition_t < 1.0 and not locker_transition_entering:
-			var exit_turn_p := ease(clampf(locker_transition_t, 0.0, 1.0), -1.8)
-			yaw = lerp_angle(locker_exit_from_yaw, locker_exit_to_yaw, exit_turn_p)
+		if exiting_locker:
 			target_yaw = locker_exit_to_yaw
+			yaw = target_yaw
+			if locker_transition_t < 1.0:
+				var exit_turn_p := ease(locker_transition_t, -1.8)
+				yaw = lerp_angle(locker_exit_from_yaw, target_yaw, exit_turn_p)
 		apply_camera_rotation()
 		var fl_lag_x := clampf((target_pitch - pitch) * 0.45, -0.14, 0.14)
 		var fl_lag_y := clampf((target_yaw - yaw) * 0.45, -0.18, 0.18)
@@ -1195,25 +1379,28 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 			vm_holder.visible = true
 			vm_std.visible = (active_tool == 0)
 			vm_gummy.visible = (active_tool == 1)
-			var hspd_vm := Vector2(player_body.velocity.x, player_body.velocity.z).length()
 			var t_sec_vm := float(Time.get_ticks_msec()) * 0.001
-			var bob_amp := clampf(hspd_vm / 5.5, 0.0, 1.0)
+			var bob_amp := gait_strength if settings.head_bob_enabled else 0.0
 			var sprint_amt := 1.0 if is_sprinting else 0.0
-			var bx := cos(t_sec_vm * (9.6 if is_sprinting else 7.2)) * (0.017 if is_sprinting else 0.011) * bob_amp + sin(t_sec_vm * 1.4) * 0.003
-			var by := absf(sin(t_sec_vm * (9.6 if is_sprinting else 7.2))) * (-0.022 if is_sprinting else -0.014) * bob_amp + cos(t_sec_vm * 1.8) * 0.003
+			var bx := sin(bob_phase) * (0.017 if is_sprinting else 0.011) * bob_amp + sin(t_sec_vm * 1.4) * 0.003
+			var by := absf(sin(bob_phase)) * (-0.022 if is_sprinting else -0.014) * bob_amp + cos(t_sec_vm * 1.8) * 0.003
 			var equip_dip := (1.0 - ease(vm_equip_t, 0.35)) * -0.22
 			var click_kick := sin(vm_click_jolt * PI) * 0.018
-			var dip_y := (-0.14 if (door_hand_timer > 0.0 or battery_inspect_timer > 0.0 or pickup_hand_timer > 0.0) else 0.0) + equip_dip
+			var dip_y := equip_dip
+			if battery_inspect_timer > 0.0 or pickup_hand_timer > 0.0:
+				dip_y -= 0.14
+			elif door_hand_timer > 0.0:
+				dip_y -= 0.045
 			var cov_x := -0.05 * cover_hand_blend
 			var cov_y := 0.03 * cover_hand_blend
 			vm_holder.position = vm_holder.position.lerp(Vector3(0.24 + bx + cov_x - 0.015 * sprint_amt, -0.21 + by + dip_y + cov_y - 0.012 * click_kick, -0.34 + 0.02 * click_kick), 1.0 - exp(-15.0 * delta))
 			vm_holder.rotation.x = lerpf(vm_holder.rotation.x, fl_lag_x * 0.75 + 0.08 * cover_hand_blend - 0.10 * sprint_amt - 0.14 * click_kick + equip_dip * 2.4, 1.0 - exp(-15.0 * delta))
 			vm_holder.rotation.y = lerpf(vm_holder.rotation.y, fl_lag_y * 0.75 + 0.16 * cover_hand_blend + 0.08 * sprint_amt, 1.0 - exp(-15.0 * delta))
-			vm_holder.rotation.z = lerpf(vm_holder.rotation.z, -0.08 * sprint_amt + sin(t_sec_vm * 7.2) * 0.03 * bob_amp, 1.0 - exp(-14.0 * delta))
+			vm_holder.rotation.z = lerpf(vm_holder.rotation.z, -0.08 * sprint_amt + sin(bob_phase) * 0.025 * bob_amp, 1.0 - exp(-14.0 * delta))
 			_update_gummy_pump(delta, shaking_gummy)
 
 		if locker_transition_t < 1.0:
-			var t_out := ease(locker_transition_t, 0.26)
+			var t_out := smoothstep(0.13, 0.98, locker_transition_t)
 			var tgt_pos := player_body.global_position + Vector3(0.0, 1.48, 0.0)
 			cam.global_position = locker_cam_from.lerp(tgt_pos, t_out)
 			cam.rotation.z = lerpf(cam.rotation.z, sin(locker_transition_t * PI) * (-0.05 if locker_exit_face_locker else 0.03), 1.0 - exp(-14.0 * delta))
@@ -1223,6 +1410,62 @@ func process_camera_and_viewmodel(delta: float, lock_mask: ColorRect, a075_threa
 		elif lock_mask != null:
 			lock_mask.color = Color(0.0, 0.0, 0.0, 0.0)
 			lock_mask.visible = false
+		if reload_elapsed >= 0.0:
+			_animate_flashlight_reload(delta)
+
+	if is_hiding or exiting_locker:
+		_pose_locker_reach()
+	_pose_injection()
+	_sync_flashlight_emitter()
+
+
+func _sync_flashlight_emitter() -> void:
+	var emitter := vm_std_bulb if active_tool == 0 else vm_gummy_bulb
+	if emitter == null:
+		return
+	flashlight.global_transform = emitter.global_transform.orthonormalized()
+	flashlight.position -= flashlight.basis.z * 0.012
+
+
+func _pose_locker_reach() -> void:
+	if not is_instance_valid(locker_reach_pivot) or hiding_door_lifted:
+		anim_hand.hide()
+		return
+	var t := locker_transition_t * locker_transition_duration
+	var reach_time := 0.13 if locker_transition_entering else 0.09
+	var open_time := 0.18 if not locker_transition_entering and locker_exit_face_locker else 0.23
+	var close_start := 0.68 if locker_transition_entering else (0.42 if locker_exit_face_locker else 0.62)
+	var open_angle := -PI * (0.62 if not locker_transition_entering and locker_exit_face_locker else 0.64)
+	var close_angle := -0.05 if locker_transition_entering else 0.0
+	var open_progress := smoothstep(reach_time, reach_time + open_time, t)
+	var close_progress := smoothstep(close_start, locker_transition_duration, t)
+	locker_reach_pivot.rotation.y = lerpf(lerpf(locker_door_start_angle, open_angle, open_progress), close_angle, close_progress)
+	if locker_transition_t >= 1.0:
+		locker_reach_pivot = null
+		anim_hand.hide()
+		return
+	var reach := smoothstep(0.0, reach_time, t)
+	reach *= 1.0 - smoothstep(0.33, 0.55, t)
+	var handle := locker_reach_pivot.to_global(Vector3(0.72, 1.05, 0.061 if locker_transition_entering else -0.044))
+	var palm := cam.to_local(handle)
+	if reach <= 0.015 or palm.z >= -0.08:
+		anim_hand.hide()
+		return
+	_pose_left_reach(Vector3(-0.25, -0.34, -0.22).lerp(palm, reach))
+
+
+func _pose_left_reach(palm: Vector3) -> void:
+	var shoulder := Vector3(-0.25, -0.26, 0.10)
+	var model_shoulder := Vector3(-0.30, -0.24, 0.24)
+	var model_tip := Vector3(-0.009, 0.008, -0.511)
+	var source := Basis.looking_at(model_tip - model_shoulder)
+	var direction := palm - shoulder
+	var stretch := Basis.from_scale(Vector3(1.0, 1.0, direction.length() / model_tip.distance_to(model_shoulder)))
+	var pose := Basis.looking_at(direction) * stretch * source.transposed()
+	anim_hand.transform = Transform3D(pose, shoulder - pose * model_shoulder)
+	anim_hand.show()
+	interaction_hand_model.hide()
+	door_hand_model.show()
 
 
 func _update_gummy_pump(delta: float, shaking_gummy: bool) -> void:
@@ -1238,30 +1481,24 @@ func _update_gummy_pump(delta: float, shaking_gummy: bool) -> void:
 		vm_gummy.rotation = vm_gummy.rotation.lerp(Vector3.ZERO, 1.0 - exp(-16.0 * delta))
 
 
+func _show_left_reach(mirror_battery: bool = false) -> void:
+	interaction_hand_model.hide()
+	door_hand_model.show()
+	anim_hand.position.x *= -1.0
+	anim_hand.rotation.y *= -1.0
+	anim_hand.rotation.z *= -1.0
+	if mirror_battery:
+		held_battery.position.x = -absf(held_battery.position.x)
+
+
 func _process_fp_hand(delta: float) -> void:
 	if anim_hand == null:
 		return
-	if locker_transition_t < 0.96 and not locker_transition_entering:
-		anim_hand.visible = true
-		var p_out := locker_transition_t
-		if locker_exit_face_locker:
-			var s_p := sin(p_out * PI)
-			anim_hand.position = Vector3(0.04, -0.12, -0.16).lerp(Vector3(0.32, -0.26, 0.02), p_out) + Vector3(-0.14 * s_p, 0.04 * s_p, -0.06 * s_p)
-			anim_hand.rotation = Vector3(0.06, 0.36 * s_p - 0.20 * p_out, -0.14 * s_p)
-		else:
-			if p_out < 0.32:
-				var r_p := ease(p_out / 0.32, 0.35)
-				anim_hand.position = Vector3(0.30, -0.24, -0.02).lerp(Vector3(0.04, -0.09, -0.18), r_p)
-				anim_hand.rotation = Vector3(0.06 * r_p, 0.16 * r_p, -0.14 * r_p)
-			elif p_out < 0.68:
-				var o_p := (p_out - 0.32) / 0.36
-				anim_hand.position = Vector3(0.04, -0.09, -0.18).lerp(Vector3(-0.20, -0.10, -0.10), sin(o_p * PI * 0.5))
-				anim_hand.rotation = Vector3(0.0, 0.42 * o_p, -0.10)
-			else:
-				var d_p := (p_out - 0.68) / 0.32
-				anim_hand.position = Vector3(-0.20, -0.10, -0.10).lerp(Vector3(0.30, -0.28, 0.04), d_p)
-				anim_hand.rotation = Vector3(-0.10 * d_p, -0.16 * d_p, 0.0)
-	elif door_hand_timer > 0.0:
+	anim_hand.scale = Vector3.ONE
+	held_battery.position.x = absf(held_battery.position.x)
+	interaction_hand_model.show()
+	door_hand_model.hide()
+	if door_hand_timer > 0.0:
 		anim_hand.visible = true
 		var pd := 1.0 - clampf(door_hand_timer / 0.25, 0.0, 1.0)
 		var reach_mul := 1.32 if door_hand_slam else 1.0
@@ -1274,6 +1511,7 @@ func _process_fp_hand(delta: float) -> void:
 			var push_arc := sin(sp_d * PI * 0.5)
 			anim_hand.position = Vector3(-0.04, -0.12, -0.24 * reach_mul).lerp(Vector3(0.34, -0.30, 0.02), sp_d) + Vector3(0.18 * push_arc * reach_mul, 0.03 * push_arc, -0.08 * push_arc)
 			anim_hand.rotation = Vector3(0.04, lerpf(0.24 * reach_mul, -0.45 * reach_mul, sp_d), -0.12 * (1.0 - sp_d))
+		_show_left_reach()
 	elif pickup_hand_timer > 0.0:
 		anim_hand.visible = true
 		if held_battery != null:
@@ -1301,6 +1539,7 @@ func _process_fp_hand(delta: float) -> void:
 			var t3 := ease((prog - 1.4) / 0.6, 1.8)
 			anim_hand.position = Vector3(0.11, -0.03, -0.25).lerp(Vector3(0.32, -0.44, 0.02), t3)
 			anim_hand.rotation = Vector3(0.26, -0.14, -0.18).lerp(Vector3(-0.15, 0.32, 0.12), t3)
+		_show_left_reach(true)
 		if battery_inspect_timer <= 0.0:
 			if held_battery != null:
 				held_battery.visible = false

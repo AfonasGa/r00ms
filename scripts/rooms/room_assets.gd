@@ -35,7 +35,6 @@ var materials_by_slot: Dictionary = {}
 
 # Cached pickup & lever PackedScenes (loaded once, zero disk I/O during gameplay)
 var pickup_battery_scene: PackedScene
-var pickup_medkit_scene: PackedScene
 var pickup_gummy_scene: PackedScene
 var wall_lever_scene: PackedScene
 
@@ -328,8 +327,6 @@ static func create_shared() -> RoomAssets:
 
 	if ResourceLoader.exists("res://scenes/props/pickup_battery.tscn"):
 		a.pickup_battery_scene = load("res://scenes/props/pickup_battery.tscn") as PackedScene
-	if ResourceLoader.exists("res://scenes/props/pickup_medkit.tscn"):
-		a.pickup_medkit_scene = load("res://scenes/props/pickup_medkit.tscn") as PackedScene
 	if ResourceLoader.exists("res://scenes/props/pickup_gummy.tscn"):
 		a.pickup_gummy_scene = load("res://scenes/props/pickup_gummy.tscn") as PackedScene
 	if ResourceLoader.exists("res://scenes/props/wall_lever.tscn"):

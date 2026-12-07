@@ -1,0 +1,68 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/chair.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/potted_plant.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="4"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(2.5, 0.82, 0.85)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(2.5, 0.82, 0.85)
+
+[node name="TrainingRoom" instance=ExtResource("1")]
+room_type = "training_room"
+
+[node name="InstructorDesk" type="StaticBody3D" parent="."]
+position = Vector3(0, 0.41, -4.7)
+
+[node name="Mesh" type="MeshInstance3D" parent="InstructorDesk"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wood"
+
+[node name="Collision" type="CollisionShape3D" parent="InstructorDesk"]
+shape = SubResource("Shape0")
+
+[node name="chair1" parent="." instance=ExtResource("2")]
+position = Vector3(-2.4, 0, -3)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair2" parent="." instance=ExtResource("2")]
+position = Vector3(0, 0, -3)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair3" parent="." instance=ExtResource("2")]
+position = Vector3(2.4, 0, -3)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair4" parent="." instance=ExtResource("2")]
+position = Vector3(-2.4, 0, 0)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair5" parent="." instance=ExtResource("2")]
+position = Vector3(0, 0, 0)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair6" parent="." instance=ExtResource("2")]
+position = Vector3(2.4, 0, 0)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair7" parent="." instance=ExtResource("2")]
+position = Vector3(-2.4, 0, 3)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair8" parent="." instance=ExtResource("2")]
+position = Vector3(0, 0, 3)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="chair9" parent="." instance=ExtResource("2")]
+position = Vector3(2.4, 0, 3)
+rotation = Vector3(0, 3.14159, 0)
+
+[node name="pottedplant10" parent="." instance=ExtResource("3")]
+position = Vector3(-3.5, 0, -5.8)
+
+[node name="locker11" parent="." instance=ExtResource("4")]
+position = Vector3(3.45, 0, 5.7)
+rotation = Vector3(0, -1.5708, 0)

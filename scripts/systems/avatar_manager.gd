@@ -185,6 +185,9 @@ func on_remote_state(peer_key: String, msg: Dictionary) -> void:
 	rp["name"] = String(msg.get("n", "Player"))
 	rp["sprint"] = bool(msg.get("sp", false))
 	rp["insp"] = bool(msg.get("insp", false))
+	rp["inj"] = clampf(float(msg.get("inj", 0.0)), 0.0, PlayerController.INJECTION_DURATION)
+	rp["rl"] = clampf(float(msg.get("rl", -1.0)), -1.0, PlayerController.RELOAD_DURATION)
+	rp["pu"] = clampf(float(msg.get("pu", 0.0)), 0.0, 0.28)
 	rp["dh"] = bool(msg.get("dh", false))
 	rp["cov"] = bool(msg.get("cov", false))
 	var tool_i := int(msg.get("tool", 0))
@@ -256,4 +259,12 @@ func process_remote_players(delta: float) -> void:
 		var show_gummy := bool(rp.get("gummy", false)) and int(rp.get("tool", 0)) == 1
 		var is_covering := bool(rp.get("cov", false))
 
-		av.update_pose(delta, idle_t, wp, wb, run_amt, pitch, is_hiding, is_under_desk, light_on, is_inspecting, is_door_hand, inter_t, show_gummy, is_covering)
+		var injection := maxf(float(rp.get("inj", 0.0)) - delta, 0.0)
+		rp["inj"] = injection
+		var reload := float(rp.get("rl", -1.0))
+		if reload >= 0.0:
+			reload += delta
+			rp["rl"] = reload if reload < PlayerController.RELOAD_DURATION else -1.0
+		var pickup := maxf(float(rp.get("pu", 0.0)) - delta, 0.0)
+		rp["pu"] = pickup
+		av.update_pose(delta, idle_t, wp, wb, run_amt, pitch, is_hiding, is_under_desk, light_on, is_inspecting, is_door_hand, inter_t, show_gummy, is_covering, injection, reload, pickup)

@@ -1,0 +1,118 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/rooms/room_scene.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/exit_door.tscn" id="2"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(8.4, 0.2, 18)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(8.4, 0.2, 18)
+
+[sub_resource type="BoxMesh" id="Mesh1"]
+size = Vector3(0.22, 3.8, 18)
+
+[sub_resource type="BoxShape3D" id="Shape1"]
+size = Vector3(0.22, 3.8, 18)
+
+[sub_resource type="BoxMesh" id="Lamp"]
+size = Vector3(1.05, 0.06, 0.58)
+
+[node name="StraightShell" type="Node3D"]
+script = ExtResource("1")
+room_type = "straight_shell"
+
+[node name="Floor" type="StaticBody3D" parent="."]
+position = Vector3(0, -0.1, 0)
+metadata/floor_surface = "carpet"
+
+[node name="Mesh" type="MeshInstance3D" parent="Floor"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "floor"
+
+[node name="Collision" type="CollisionShape3D" parent="Floor"]
+shape = SubResource("Shape0")
+
+[node name="Ceiling" type="StaticBody3D" parent="."]
+position = Vector3(0, 3.9, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Ceiling"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "ceiling"
+
+[node name="Collision" type="CollisionShape3D" parent="Ceiling"]
+shape = SubResource("Shape0")
+
+[node name="WallLeft" type="StaticBody3D" parent="."]
+position = Vector3(-4.31, 1.9, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="WallLeft"]
+mesh = SubResource("Mesh1")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="WallLeft"]
+shape = SubResource("Shape1")
+
+[node name="WallRight" type="StaticBody3D" parent="."]
+position = Vector3(4.31, 1.9, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="WallRight"]
+mesh = SubResource("Mesh1")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="WallRight"]
+shape = SubResource("Shape1")
+
+[node name="ExitAnchor" parent="." instance=ExtResource("2")]
+position = Vector3(0, 0, -9)
+
+[node name="Fixture0L" type="MeshInstance3D" parent="."]
+position = Vector3(-1.6, 3.76, -5.2)
+mesh = SubResource("Lamp")
+metadata/mat_slot = "lamp_on"
+metadata/is_troffer = true
+
+[node name="Fixture0R" type="MeshInstance3D" parent="."]
+position = Vector3(1.6, 3.76, -5.2)
+mesh = SubResource("Lamp")
+metadata/mat_slot = "lamp_on"
+metadata/is_troffer = true
+
+[node name="CeilingLight0" type="OmniLight3D" parent="."]
+position = Vector3(0, 3.47, -5.2)
+light_energy = 1.15
+omni_range = 6.8
+
+[node name="Fixture1L" type="MeshInstance3D" parent="."]
+position = Vector3(-1.6, 3.76, 0)
+mesh = SubResource("Lamp")
+metadata/mat_slot = "lamp_on"
+metadata/is_troffer = true
+
+[node name="Fixture1R" type="MeshInstance3D" parent="."]
+position = Vector3(1.6, 3.76, 0)
+mesh = SubResource("Lamp")
+metadata/mat_slot = "lamp_on"
+metadata/is_troffer = true
+
+[node name="CeilingLight1" type="OmniLight3D" parent="."]
+position = Vector3(0, 3.47, 0)
+light_energy = 1.15
+omni_range = 6.8
+
+[node name="Fixture2L" type="MeshInstance3D" parent="."]
+position = Vector3(-1.6, 3.76, 5.2)
+mesh = SubResource("Lamp")
+metadata/mat_slot = "lamp_on"
+metadata/is_troffer = true
+
+[node name="Fixture2R" type="MeshInstance3D" parent="."]
+position = Vector3(1.6, 3.76, 5.2)
+mesh = SubResource("Lamp")
+metadata/mat_slot = "lamp_on"
+metadata/is_troffer = true
+
+[node name="CeilingLight2" type="OmniLight3D" parent="."]
+position = Vector3(0, 3.47, 5.2)
+light_energy = 1.15
+omni_range = 6.8

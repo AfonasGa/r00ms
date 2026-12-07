@@ -1,0 +1,41 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="2"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(5.14, 2.75, 0.36)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(5.14, 2.75, 0.36)
+
+[node name="ServiceZigzag" instance=ExtResource("1")]
+room_type = "service_zigzag"
+
+[node name="NearBaffle" type="StaticBody3D" parent="."]
+position = Vector3(-1.52, 1.375, 2.75)
+
+[node name="Mesh" type="MeshInstance3D" parent="NearBaffle"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="NearBaffle"]
+shape = SubResource("Shape0")
+
+[node name="FarBaffle" type="StaticBody3D" parent="."]
+position = Vector3(1.52, 1.375, -2.75)
+
+[node name="Mesh" type="MeshInstance3D" parent="FarBaffle"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="FarBaffle"]
+shape = SubResource("Shape0")
+
+[node name="locker1" parent="." instance=ExtResource("2")]
+position = Vector3(3.49, 0, 4.5)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="locker2" parent="." instance=ExtResource("2")]
+position = Vector3(-3.49, 0, -4.5)
+rotation = Vector3(0, 1.5708, 0)

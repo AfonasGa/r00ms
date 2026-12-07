@@ -1,0 +1,93 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/chair.tscn" id="3"]
+
+[sub_resource type="StandardMaterial3D" id="housing"]
+albedo_color = Color(0.10, 0.125, 0.14, 1)
+roughness = 0.83
+
+[sub_resource type="BoxMesh" id="case"]
+material = SubResource("housing")
+size = Vector3(0.56, 0.40, 0.19)
+
+[sub_resource type="StandardMaterial3D" id="screen"]
+albedo_color = Color(0.06, 0.20, 0.21, 1)
+emission_enabled = true
+emission = Color(0.09, 0.34, 0.37, 1)
+emission_energy_multiplier = 0.52
+
+[sub_resource type="BoxMesh" id="display"]
+material = SubResource("screen")
+size = Vector3(0.48, 0.32, 0.018)
+
+[node name="ObservationPost" instance=ExtResource("1")]
+room_type = "observation_post"
+
+[node name="Console" parent="." instance=ExtResource("2")]
+position = Vector3(-3.1, 0, -0.5)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="Chair" parent="." instance=ExtResource("3")]
+position = Vector3(-2.2, 0, -0.5)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="Sign" type="Label3D" parent="."]
+position = Vector3(-4.06, 2.23, -0.5)
+rotation = Vector3(0, 1.5708, 0)
+text = "A-100"
+font_size = 70
+pixel_size = 0.007
+modulate = Color(0.87, 0.79, 0.63, 1)
+[node name="Monitor0" type="Node3D" parent="."]
+position = Vector3(-3.99, 1.13, -0.50)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="Case" type="MeshInstance3D" parent="Monitor0"]
+mesh = SubResource("case")
+
+[node name="Screen" type="MeshInstance3D" parent="Monitor0"]
+position = Vector3(0, 0, 0.10)
+mesh = SubResource("display")
+
+[node name="Channel" type="Label3D" parent="Monitor0"]
+position = Vector3(0, 0, 0.112)
+text = "A-097"
+font_size = 34
+pixel_size = 0.005
+modulate = Color(0.63, 0.86, 0.84, 1)
+[node name="Monitor1" type="Node3D" parent="."]
+position = Vector3(-3.99, 1.6099999999999999, -0.50)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="Case" type="MeshInstance3D" parent="Monitor1"]
+mesh = SubResource("case")
+
+[node name="Screen" type="MeshInstance3D" parent="Monitor1"]
+position = Vector3(0, 0, 0.10)
+mesh = SubResource("display")
+
+[node name="Channel" type="Label3D" parent="Monitor1"]
+position = Vector3(0, 0, 0.112)
+text = "A-098"
+font_size = 34
+pixel_size = 0.005
+modulate = Color(0.63, 0.86, 0.84, 1)
+[node name="Monitor2" type="Node3D" parent="."]
+position = Vector3(-3.99, 2.09, -0.50)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="Case" type="MeshInstance3D" parent="Monitor2"]
+mesh = SubResource("case")
+
+[node name="Screen" type="MeshInstance3D" parent="Monitor2"]
+position = Vector3(0, 0, 0.10)
+mesh = SubResource("display")
+
+[node name="Channel" type="Label3D" parent="Monitor2"]
+position = Vector3(0, 0, 0.112)
+text = "A-099"
+font_size = 34
+pixel_size = 0.005
+modulate = Color(0.63, 0.86, 0.84, 1)

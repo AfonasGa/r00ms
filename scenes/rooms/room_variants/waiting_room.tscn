@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/chair.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/potted_plant.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/props/desk_static.tscn" id="4"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="5"]
+
+[node name="WaitingRoom" instance=ExtResource("1")]
+room_type = "waiting_room"
+
+[node name="chair1" parent="." instance=ExtResource("2")]
+position = Vector3(-3, 0, 4.6)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="chair2" parent="." instance=ExtResource("2")]
+position = Vector3(-3, 0, 2.9)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="chair3" parent="." instance=ExtResource("2")]
+position = Vector3(-3, 0, 1.2)
+rotation = Vector3(0, 1.5708, 0)
+
+[node name="pottedplant4" parent="." instance=ExtResource("3")]
+position = Vector3(-3.2, 0, -0.4)
+
+[node name="deskstatic5" parent="." instance=ExtResource("4")]
+position = Vector3(2.7, 0, -2.4)
+rotation = Vector3(0, -1.5708, 0)
+
+[node name="locker6" parent="." instance=ExtResource("5")]
+position = Vector3(3.45, 0, -5.7)
+rotation = Vector3(0, -1.5708, 0)

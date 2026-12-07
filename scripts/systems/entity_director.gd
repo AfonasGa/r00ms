@@ -641,7 +641,7 @@ func maybe_spawn_door_entities(room_num: int) -> void:
 
 
 func process_spawners(delta: float, active_modifiers: Dictionary) -> void:
-	if not is_authority():
+	if not is_authority() or room_mgr.is_safe_room(room_mgr.highest_opened):
 		return
 	var bad_time := bool(active_modifiers.get("bad_time", false))
 	var cd_mult := 1.9 if bad_time else 1.0
@@ -675,6 +675,8 @@ func process_spawners(delta: float, active_modifiers: Dictionary) -> void:
 
 
 func spawn_a60(force_prime: bool = false) -> void:
+	if room_mgr.is_safe_room(room_mgr.highest_opened):
+		return
 	if room_mgr.rooms.is_empty():
 		return
 	var target_r := room_mgr.find_first_closed_door_room()
@@ -734,9 +736,13 @@ func start_a60_local(target_door_idx: int, is_prime: bool) -> void:
 
 
 func spawn_a120() -> void:
+	if room_mgr.is_safe_room(room_mgr.highest_opened):
+		return
 	if room_mgr.rooms.is_empty():
 		return
 	var spawn_idx := mini(room_mgr.highest_opened + 3, room_mgr.rooms[-1].index)
+	if room_mgr.is_safe_room(spawn_idx):
+		return
 	var roll := rng.randf()
 	var rb := 0
 	if roll < 0.22:
@@ -753,6 +759,8 @@ func spawn_a120() -> void:
 
 
 func start_a120_local(spawn_idx: int, rb: int) -> void:
+	if room_mgr.is_safe_room(spawn_idx):
+		return
 	if room_mgr.rooms.is_empty():
 		return
 	var spawn_r: RoomScene = room_mgr.room_by_idx.get(spawn_idx) as RoomScene
@@ -1329,6 +1337,8 @@ func process_a90(delta: float, active_modifiers: Dictionary) -> void:
 
 
 func start_a90_local() -> void:
+	if room_mgr.is_safe_room(room_mgr.current_room_idx):
+		return
 	a90_freeze_dur = rng.randf_range(1.0, 1.15)
 	a90_phase = 1
 	a90_timer = 0.35
@@ -1521,6 +1531,8 @@ func handle_remote_event(msg: Dictionary, is_playing: bool, is_dead: bool) -> bo
 
 # --- A-075 ("Shutter" / Затвор): Light & Gaze Reactive Entity ---
 func spawn_a075() -> void:
+	if room_mgr.is_safe_room(room_mgr.highest_opened):
+		return
 	if room_mgr.rooms.is_empty():
 		return
 	var cur_r: RoomScene = room_mgr.room_by_idx.get(room_mgr.current_room_idx) as RoomScene
@@ -1792,6 +1804,8 @@ func _is_locker_occupied_by_anyone(r_idx: int, l_idx: int) -> bool:
 
 
 func spawn_a085() -> void:
+	if room_mgr.is_safe_room(room_mgr.highest_opened):
+		return
 	if a085_active or room_mgr.rooms.is_empty():
 		return
 	var last_idx := room_mgr.highest_opened
@@ -1801,6 +1815,8 @@ func spawn_a085() -> void:
 
 
 func start_a085_local(target_idx: int) -> void:
+	if room_mgr.is_safe_room(target_idx):
+		return
 	if a085_active or room_mgr.rooms.is_empty():
 		return
 
@@ -2265,9 +2281,13 @@ func _reset_a160_state() -> void:
 
 
 func spawn_a160(target_room: int = -1) -> void:
+	if room_mgr.is_safe_room(room_mgr.highest_opened):
+		return
 	if a160_active or room_mgr.rooms.is_empty():
 		return
 	var r_idx := target_room if target_room >= 0 else room_mgr.highest_opened
+	if room_mgr.is_safe_room(r_idx):
+		return
 	var r: RoomScene = room_mgr.room_by_idx.get(r_idx) as RoomScene
 	if r == null:
 		return

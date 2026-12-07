@@ -24,6 +24,8 @@ var exit_pos: Vector3 = Vector3.ZERO
 
 var door_opened: bool = false
 var door_broken: bool = false
+var arrival_detail_played := false
+var arrival_cell_charged := false
 var is_dark_room: bool = false
 
 var exit_anchor: Node3D = null
@@ -165,7 +167,8 @@ func configure_room(
 	dark: bool,
 	assets: RoomAssets,
 	rng: RandomNumberGenerator,
-	haste_enabled: bool
+	haste_enabled: bool,
+	closes_starting_entrance: bool = false
 ) -> void:
 	bind_scene_nodes(assets)
 	_clear_dynamic_nodes()
@@ -183,6 +186,7 @@ func configure_room(
 
 	door_opened = false
 	door_broken = false
+	arrival_detail_played = false
 	if door_pivot != null:
 		door_pivot.visible = true
 		door_pivot.rotation = Vector3.ZERO
@@ -207,7 +211,7 @@ func configure_room(
 		var dp: Node3D = ld.get("door_pivot") as Node3D
 		if is_instance_valid(dp):
 			dp.position = ld.get("door_orig_pos", dp.position)
-			dp.rotation = Vector3.ZERO
+			dp.rotation = Vector3(0.0, float((ld["node"] as Node3D).get_meta("initial_door_angle", 0.0)), 0.0)
 			dp.scale = Vector3.ONE
 			dp.visible = true
 			for ch in dp.get_children():
@@ -224,10 +228,16 @@ func configure_room(
 				sb.set_meta("locker_index", li)
 
 	is_dark_room = dark
+	if room_type == "after_the_run":
+		arrival_cell_charged = rng.seed % 3 != 0
 	set_lights_active(not is_dark_room, assets)
 
 	# Spawn dynamic pickups from scene markers
 	if room_type == "lobby":
+		var back_wall := get_node_or_null("LobbyBackWall") as StaticBody3D
+		if back_wall != null:
+			back_wall.visible = closes_starting_entrance
+			back_wall.collision_layer = 1 if closes_starting_entrance else 0
 		_spawn_pickup_at(assets, Vector3(-2.55, 0.78, 0.45), "battery", "Батарейка (+1)")
 		_spawn_pickup_at(assets, Vector3(-2.75, 0.78, 1.10), "gummy", "Трясосвет")
 	else:
@@ -260,6 +270,9 @@ func configure_room(
 			})
 
 
+const CONSUMABLES := ["adrenaline"]
+
+
 func _maybe_spawn_loot(assets: RoomAssets, pos: Vector3, room_idx: int, rng: RandomNumberGenerator) -> void:
 	if room_idx <= 20:
 		var early_battery_rooms: Array[int] = [2, 5, 8, 11, 14, 17, 20]
@@ -268,23 +281,19 @@ func _maybe_spawn_loot(assets: RoomAssets, pos: Vector3, room_idx: int, rng: Ran
 			return
 	if rng.randf() < 0.34:
 		_spawn_pickup_at(assets, pos, "battery", "Батарейка (+1)")
-	elif room_idx > 8 and rng.randf() < 0.14:
-		_spawn_pickup_at(assets, pos, "medkit", "Аптечка (+45 HP)")
+	elif room_idx > 5 and rng.randf() < 0.23:
+		_spawn_pickup_at(assets, pos, "adrenaline", RoomsI18n.t("item_adrenaline"))
 
 
-func _spawn_pickup_at(assets: RoomAssets, pos: Vector3, kind: String, prompt: String) -> void:
+func _spawn_pickup_at(assets: RoomAssets, pos: Vector3, kind: String, prompt: String) -> Node3D:
 	var ps: PackedScene = null
 	if kind == "battery":
 		ps = assets.pickup_battery_scene
-	elif kind == "medkit":
-		ps = assets.pickup_medkit_scene
-	else:
+	elif kind == "gummy":
 		ps = assets.pickup_gummy_scene
-	if ps == null:
-		return
-	var node := ps.instantiate() as Node3D
+	var node: Node3D = _make_consumable(kind) if kind in CONSUMABLES else (ps.instantiate() as Node3D if ps != null else null)
 	if node == null:
-		return
+		return null
 	node.position = pos
 	node.set_meta("interact_type", "pickup")
 	node.set_meta("pickup_kind", kind)
@@ -292,6 +301,56 @@ func _spawn_pickup_at(assets: RoomAssets, pos: Vector3, kind: String, prompt: St
 	add_child(node)
 	assets.apply_materials_recursive(node)
 	_dynamic_nodes.append(node)
+	return node
+
+
+func _make_consumable(kind: String) -> StaticBody3D:
+	var pickup := StaticBody3D.new()
+	pickup.name = kind
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.32, 0.24, 0.30)
+	collider.shape = shape
+	collider.position.y = 0.09
+	pickup.add_child(collider)
+	var model := preload("res://assets/models/items/adrenaline_syringe.glb").instantiate() as Node3D
+	model.position = Vector3(0, 0.041, 0)
+	model.rotation.y = -0.22
+	model.scale = Vector3.ONE * 0.033
+	pickup.add_child(model)
+	return pickup
+
+
+func play_arrival_detail(player_position: Vector3, assets: RoomAssets, audio: RoomsAudio) -> void:
+	if arrival_detail_played or absf(to_local(player_position).z) > 7.2:
+		return
+	arrival_detail_played = true
+	var start := Vector3(1.40, 0.026, 0.92)
+	var cell: Node3D
+	if arrival_cell_charged:
+		cell = _spawn_pickup_at(assets, start, "battery", "Батарейка (+1)")
+		if cell == null:
+			return
+		(cell.get_node("Battery") as Node3D).position = Vector3.ZERO
+		(cell as StaticBody3D).collision_layer = 0
+	else:
+		cell = preload("res://assets/models/items/battery_dcell.glb").instantiate() as Node3D
+		cell.scale = Vector3.ONE * 3.2
+		add_child(cell)
+		register_dynamic_node(cell)
+	var size := cell.scale
+	cell.position = start
+	cell.rotation.x = PI * 0.5
+	var motion := cell.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	motion.tween_method(func(distance: float) -> void:
+		cell.position = start + Vector3.RIGHT * distance
+		cell.basis = (Basis(Vector3.BACK, -distance / 0.024) * Basis(Vector3.RIGHT, PI * 0.5)).scaled_local(size)
+	, 0.0, 2.64, 1.12)
+	motion.tween_callback(func() -> void:
+		audio.play_battery_drop(cell.global_position)
+		if cell is StaticBody3D:
+			(cell as StaticBody3D).collision_layer = 1
+	)
 
 
 func set_lights_active(lit: bool, assets: RoomAssets) -> void:
@@ -343,6 +402,7 @@ func reset_for_pool(assets: RoomAssets) -> void:
 	_clear_dynamic_nodes()
 	door_opened = false
 	door_broken = false
+	arrival_detail_played = false
 	if door_pivot != null:
 		door_pivot.visible = true
 		door_pivot.rotation = Vector3.ZERO

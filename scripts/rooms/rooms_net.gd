@@ -52,6 +52,8 @@ var _lan_broadcaster: PacketPeerUDP = null
 var _lan_listener: PacketPeerUDP = null
 var _lan_broadcast_accum: float = 0.0
 var _lan_probe_accum: float = 0.0
+var _lan_host_ip := ""
+var _lan_discovery_ip := ""
 var _lan_servers: Dictionary = {} # ip -> {ip, port, name, players, last_seen}
 var _lan_discovering: bool = false
 
@@ -550,6 +552,7 @@ func start_lan_discovery() -> void:
 	if _lan_discovering:
 		return
 	_lan_discovering = true
+	_lan_probe_accum = 0.95
 	_lan_servers.clear()
 	_lan_listener = PacketPeerUDP.new()
 	var err := _lan_listener.bind(LAN_DISCOVERY_PORT, "0.0.0.0")
@@ -575,6 +578,7 @@ func _start_lan_broadcaster() -> void:
 	if err != OK:
 		_lan_broadcaster.bind(LAN_DISCOVERY_PORT)
 	_lan_broadcast_accum = 1.5
+	_lan_host_ip = _get_local_lan_ip()
 
 
 func _stop_lan_broadcaster() -> void:
@@ -586,7 +590,6 @@ func _stop_lan_broadcaster() -> void:
 func _tick_lan_discovery(delta: float) -> void:
 	# 1. Host broadcasts presence every 1.0s to global broadcast, hotspot unicasts, & replies to client pings
 	if mode == "enet" and is_host and _lan_broadcaster != null:
-		var my_ip: String = _get_local_lan_ip()
 		var p_guard: int = 0
 		while _lan_broadcaster.get_available_packet_count() > 0 and p_guard < 16:
 			p_guard += 1
@@ -600,7 +603,7 @@ func _tick_lan_discovery(delta: float) -> void:
 				var reply: PackedByteArray = JSON.stringify({
 					"app": "r00ms_lan",
 					"name": persona_name,
-					"ip": my_ip,
+					"ip": _lan_host_ip,
 					"port": ENET_PORT,
 					"players": _enet_connected_ids.size() + 1,
 				}).to_utf8_buffer()
@@ -613,6 +616,8 @@ func _tick_lan_discovery(delta: float) -> void:
 		_lan_broadcast_accum += delta
 		if _lan_broadcast_accum >= 1.0:
 			_lan_broadcast_accum = 0.0
+			_lan_host_ip = _get_local_lan_ip()
+			var my_ip := _lan_host_ip
 			var payload: PackedByteArray = JSON.stringify({
 				"app": "r00ms_lan",
 				"name": persona_name,
@@ -660,7 +665,8 @@ func _tick_lan_discovery(delta: float) -> void:
 		_lan_probe_accum += delta
 		if _lan_probe_accum >= 0.95:
 			_lan_probe_accum = 0.0
-			var c_ip: String = _get_local_lan_ip()
+			_lan_discovery_ip = _get_local_lan_ip()
+			var c_ip := _lan_discovery_ip
 			var probe: PackedByteArray = JSON.stringify({
 				"app": "r00ms_lan_ping",
 				"from": c_ip,
@@ -702,7 +708,6 @@ func _tick_lan_discovery(delta: float) -> void:
 
 		var changed: bool = false
 		var now_s: float = float(Time.get_ticks_msec()) * 0.001
-		var my_ip: String = _get_local_lan_ip()
 		var guard: int = 0
 		while _lan_listener.get_available_packet_count() > 0 and guard < 16:
 			guard += 1
@@ -716,16 +721,20 @@ func _tick_lan_discovery(delta: float) -> void:
 				if String(d.get("app", "")) != "r00ms_lan":
 					continue
 				var host_ip: String = sender_ip if (not sender_ip.is_empty() and sender_ip.contains(".")) else String(d.get("ip", ""))
-				if host_ip.is_empty() or host_ip == my_ip or host_ip.begins_with("127."):
+				if host_ip.is_empty() or host_ip == _lan_discovery_ip or host_ip.begins_with("127."):
 					continue
+				var port := int(d.get("port", ENET_PORT))
+				var host_name := String(d.get("name", "Host"))
+				var players := int(d.get("players", 1))
+				var previous: Dictionary = _lan_servers.get(host_ip, {})
+				changed = changed or previous.get("port") != port or previous.get("name") != host_name or previous.get("players") != players
 				_lan_servers[host_ip] = {
 					"ip": host_ip,
-					"port": int(d.get("port", ENET_PORT)),
-					"name": String(d.get("name", "Host")),
-					"players": int(d.get("players", 1)),
+					"port": port,
+					"name": host_name,
+					"players": players,
 					"last_seen": now_s,
 				}
-				changed = true
 		var stale: Array[String] = []
 		for k in _lan_servers.keys():
 			if now_s - float((_lan_servers[k] as Dictionary).get("last_seen", 0.0)) > 4.5:
@@ -869,7 +878,7 @@ func _process(delta: float) -> void:
 	_tick_lan_discovery(delta)
 	_process_voice(delta)
 
-	if mode != "offline":
+	if mode == "steam" or (mode == "enet" and _enet_connected_flag):
 		_send_accum += delta
 		if _send_accum >= 0.05:
 			_send_accum = 0.0
@@ -894,6 +903,9 @@ func _process(delta: float) -> void:
 					"r": int(_local_state.get("room", 0)),
 					"hp": int(_local_state.get("hp", 100)),
 					"insp": bool(_local_state.get("insp", false)),
+					"inj": float(_local_state.get("inj", 0.0)),
+					"rl": float(_local_state.get("rl", -1.0)),
+					"pu": float(_local_state.get("pu", 0.0)),
 					"dh": bool(_local_state.get("dh", false)),
 					"cov": bool(_local_state.get("cov", false)),
 					"n": persona_name,

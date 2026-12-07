@@ -1,0 +1,79 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/potted_plant.tscn" id="2"]
+
+[sub_resource type="BoxMesh" id="Mesh0"]
+size = Vector3(0.64, 3.8, 0.64)
+
+[sub_resource type="BoxShape3D" id="Shape0"]
+size = Vector3(0.64, 3.8, 0.64)
+
+[node name="PillarHall" instance=ExtResource("1")]
+room_type = "pillar_hall"
+
+[node name="Pillar00" type="StaticBody3D" parent="."]
+position = Vector3(-2.25, 1.9, -4.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Pillar00"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="Pillar00"]
+shape = SubResource("Shape0")
+
+[node name="Pillar01" type="StaticBody3D" parent="."]
+position = Vector3(2.25, 1.9, -4.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Pillar01"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="Pillar01"]
+shape = SubResource("Shape0")
+
+[node name="Pillar10" type="StaticBody3D" parent="."]
+position = Vector3(-2.25, 1.9, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Pillar10"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="Pillar10"]
+shape = SubResource("Shape0")
+
+[node name="Pillar11" type="StaticBody3D" parent="."]
+position = Vector3(2.25, 1.9, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Pillar11"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="Pillar11"]
+shape = SubResource("Shape0")
+
+[node name="Pillar20" type="StaticBody3D" parent="."]
+position = Vector3(-2.25, 1.9, 4.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Pillar20"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="Pillar20"]
+shape = SubResource("Shape0")
+
+[node name="Pillar21" type="StaticBody3D" parent="."]
+position = Vector3(2.25, 1.9, 4.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="Pillar21"]
+mesh = SubResource("Mesh0")
+metadata/mat_slot = "wall"
+
+[node name="Collision" type="CollisionShape3D" parent="Pillar21"]
+shape = SubResource("Shape0")
+
+[node name="pottedplant1" parent="." instance=ExtResource("2")]
+position = Vector3(-2.93, 0, 4.6)
+
+[node name="pottedplant2" parent="." instance=ExtResource("2")]
+position = Vector3(2.93, 0, -4.6)
