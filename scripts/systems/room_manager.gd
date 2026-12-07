@@ -503,6 +503,14 @@ func is_safe_room(room_index: int) -> bool:
 	return room != null and room.room_type == "observation_post"
 
 
+func is_inside_safe_room(pos: Vector3) -> bool:
+	var room := room_by_idx.get(get_room_idx_near(pos)) as RoomScene
+	if room == null or room.room_type != "observation_post":
+		return false
+	var local := room.to_local(pos)
+	return absf(local.x) <= RoomScene.HALF_W and absf(local.z) <= RoomScene.CELL_SIZE * 0.5
+
+
 func find_first_closed_door_room() -> RoomScene:
 	for r in rooms:
 		if not r.door_opened and not r.door_broken:

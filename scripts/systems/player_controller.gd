@@ -1018,6 +1018,7 @@ func process_movement(delta: float, active_modifiers: Dictionary, chat_open: boo
 		return
 
 	if is_action_locked(false) or chat_open:
+		is_sprinting = false
 		player_body.velocity.x = 0.0
 		player_body.velocity.z = 0.0
 		player_body.move_and_slide()

@@ -40,6 +40,7 @@ var state: State = State.MENU
 var hp := 100
 var run_time := 0.0
 var _last_client_run_seed := 0
+var _spectator_only_seed := 0
 var _inside_observation_post := false
 var victory_reached := false
 var checkpoint_room := 0
@@ -748,7 +749,7 @@ func heal_player(amount: int) -> void:
 
 
 func damage_player(amount: int, cause: String, flash_col: Color, extra_ctx: Dictionary) -> void:
-	if state != State.PLAYING or room_mgr.is_safe_room(room_mgr.current_room_idx):
+	if state != State.PLAYING or room_mgr.is_inside_safe_room(player_body.global_position):
 		return
 	if admin_ctrl.god_mode and admin_ctrl.is_active(active_modifiers, net):
 		hp = 100
@@ -1182,8 +1183,15 @@ func _on_net_session_synced(seed_val: int, room_idx: int, start_room_idx: int = 
 		for idx in range(room_mgr.highest_opened, room_idx):
 			var r: RoomScene = room_mgr.room_by_idx.get(idx) as RoomScene
 			if r != null and not r.door_opened:
-				open_room_door(idx, false, true)
+				if idx == 19 and not r.door_broken:
+					var visual_rng := RandomNumberGenerator.new()
+					visual_rng.seed = seed_val
+					room_mgr.break_door_by_a60(idx, false, null, visual_rng, null)
+					advance_door_progress(idx, false)
+				else:
+					open_room_door(idx, false, true)
 	if returning:
+		_spectator_only_seed = seed_val
 		start_spectating()
 	ui_mgr.show_toast(RoomsI18n.t("toast_sync", [room_idx]), 2.8)
 
@@ -1222,15 +1230,17 @@ func _on_remote_entity_event(msg: Dictionary) -> void:
 	if kind == "start_game":
 		if not from_host:
 			return
+		var s := int(msg.get("seed", 0))
+		if s <= 0 or s == _spectator_only_seed:
+			return
 		var m: Variant = msg.get("mods", null)
 		if m is Dictionary:
 			active_modifiers = (m as Dictionary).duplicate()
 			ui_mgr.update_menu_modifiers_ui()
 		if not bool(active_modifiers.get("admin_panel", false)):
 			admin_ctrl.reset_all(player_col, true)
-		var s := int(msg.get("seed", 0))
 		var sr := int(msg.get("start_room", 0))
-		if s > 0 and (room_mgr.world_seed != s or checkpoint_room != sr):
+		if room_mgr.world_seed != s or checkpoint_room != sr:
 			reset_run(s, sr)
 		menu_begin_game(true, "")
 		return
@@ -1356,7 +1366,7 @@ func _physics_process(delta: float) -> void:
 		_update_mine_fall(delta)
 	else:
 		player_ctrl.process_movement(delta, active_modifiers, ui_mgr.chat_open, entity_dir, rng)
-		var in_post := room_mgr.is_safe_room(room_mgr.current_room_idx)
+		var in_post := room_mgr.is_inside_safe_room(player_body.global_position)
 		if in_post and not _inside_observation_post and not net.is_online():
 			entity_dir.despawn_all(false)
 		_inside_observation_post = in_post
