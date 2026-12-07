@@ -97,3 +97,5 @@ details li + li { margin-top: .4rem; }
 .modifier-list { list-style: none; padding: 0; }
 .modifier-list label { display: flex; align-items: baseline; gap: .55rem; cursor: pointer; }
 .modifier-list input { flex: 0 0 auto; accent-color: var(--lamp); }
+
+.release-trailer { display: block; width: 100%; aspect-ratio: 16 / 9; margin-top: 1.15rem; background: #101317; }

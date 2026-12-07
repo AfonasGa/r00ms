@@ -31,8 +31,8 @@
         <h1 id="hero-title">r00ms</h1>
         <p>Хоррор от первого лица. Открывай двери, береги заряд фонаря и прислушивайся к тому, что в соседней комнате.</p>
         <div class="actions">
-          <a class="button button-main" href="play/">Играть в браузере</a>
-          <a class="button button-quiet" href="#downloads">Скачать игру</a>
+          <a class="button button-main" href="#downloads">Скачать игру</a>
+          <a class="button button-quiet" href="#release">Смотреть трейлер</a>
         </div>
       </div>
     </section>
@@ -40,24 +40,24 @@
     <div class="shell main-grid">
       <section id="downloads" class="section" aria-labelledby="downloads-title">
         <h2 id="downloads-title">Скачать r00ms</h2>
-        <p class="lead">Предварительная версия v2.7.0. На Windows и Linux распакуй архив и запусти игру.</p>
+        <p class="lead">Релиз v26.12.7. На Windows и Linux распакуй архив и запусти игру.</p>
         <ul class="download-list">
-          <li><a href="https://github.com/AfonasGa/r00ms/releases/download/v2.7.0/r00ms-v2.7.0-windows-x86_64.zip"><strong>Windows</strong><span>ZIP, 64 бита</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
-          <li><a href="https://github.com/AfonasGa/r00ms/releases/download/v2.7.0/r00ms-v2.7.0-linux-x86_64.zip"><strong>Linux</strong><span>ZIP, 64 бита</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
-          <li><a href="https://github.com/AfonasGa/r00ms/releases/download/v2.7.0/r00ms.apk"><strong>Android</strong><span>APK</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
-          <li><a href="https://github.com/AfonasGa/r00ms/releases/download/v2.7.0/r00ms-iOS-unsigned.ipa"><strong>iOS</strong><span>Неподписанный IPA</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
+          <li><a href="https://github.com/AfonasGa/r00ms/actions/runs/47832551809" data-release-asset="https://github.com/AfonasGa/r00ms/releases/download/v26.12.7/r00ms-v26.12.7-windows-x86_64.zip"><strong>Windows</strong><span>ZIP, 64 бита</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
+          <li><a href="https://github.com/AfonasGa/r00ms/actions/runs/47832551809" data-release-asset="https://github.com/AfonasGa/r00ms/releases/download/v26.12.7/r00ms-v26.12.7-linux-x86_64.zip"><strong>Linux</strong><span>ZIP, 64 бита</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
+          <li><a href="https://github.com/AfonasGa/r00ms/actions/runs/47832551809" data-release-asset="https://github.com/AfonasGa/r00ms/releases/download/v26.12.7/r00ms.apk"><strong>Android</strong><span>APK</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
+          <li><a href="https://github.com/AfonasGa/r00ms/actions/runs/47832551809" data-release-asset="https://github.com/AfonasGa/r00ms/releases/download/v26.12.7/r00ms-iOS-unsigned.ipa"><strong>iOS</strong><span>Неподписанный IPA</span><span class="download-mark" aria-hidden="true">↓</span></a></li>
         </ul>
-        <p class="small"><a href="https://github.com/AfonasGa/r00ms/releases/tag/v2.7.0">Что вошло в v2.7.0</a></p>
+        <p class="small"><a id="release-status" href="https://github.com/AfonasGa/r00ms/actions/runs/47832551809">Проверить статус сборок</a></p>
       </section>
 
-      <section id="unstable" class="section branch-note" aria-labelledby="unstable-title">
-        <h2 id="unstable-title">В разработке</h2>
-        <p>В свежем коде появилась Минка. В шкафу тихо тикает, а после взрыва приходится ловить метку в зелёном секторе, чтобы выжить.</p>
-        <p>Код ветки обновляется отдельно от скачиваемых сборок и игры в браузере.</p>
-        <div class="branch-links">
-          <a href="https://github.com/AfonasGa/r00ms/tree/opencode-unstable">Код opencode-unstable</a>
-          <a href="https://github.com/AfonasGa/r00ms/commits/opencode-unstable/">История изменений</a>
-        </div>
+      <section id="release" class="section branch-note" aria-labelledby="release-title">
+        <h2 id="release-title">Что изменилось</h2>
+        <p>Пост наблюдения на A-100 даёт передышку. В коридорах появились новые комнаты и Минка, которая прячется в шкафу.</p>
+        <p>В инвентаре три слота. Можно взять адреналин, а батарейки сразу пополняют запас для фонаря.</p>
+        <video class="release-trailer" controls playsinline preload="metadata" aria-label="Трейлер r00ms">
+          <source src="release-trailer.mp4" type="video/mp4">
+          <a href="release-trailer.mp4">Скачать трейлер</a>
+        </video>
       </section>
 
       <section id="simulator" class="section section-wide" aria-labelledby="sim-title">
@@ -88,6 +88,7 @@
           <div><dt>Открыть, взять или спрятаться</dt><dd><kbd>E</kbd> или <kbd>ЛКМ</kbd></dd></div>
           <div><dt>Фонарь</dt><dd><kbd>ПКМ</kbd></dd></div>
           <div><dt>Батарейки</dt><dd><kbd>R</kbd></dd></div>
+          <div><dt>Использовать предмет</dt><dd><kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd></dd></div>
           <div><dt>Пауза</dt><dd><kbd>Esc</kbd></dd></div>
         </dl>
       </section>
@@ -95,7 +96,7 @@
       <div class="notes">
         <section id="steam" class="section" aria-labelledby="coop-title">
           <h2 id="coop-title">Кооп</h2>
-          <p>Собери группу через приглашение Steam или подключись к игре в локальной сети. В браузере доступна одиночная игра.</p>
+          <p>Собери группу через приглашение Steam или подключись к игре в локальной сети.</p>
         </section>
         <section id="modifiers" class="section" aria-labelledby="modifiers-title">
           <h2 id="modifiers-title">Модификаторы</h2>
@@ -117,7 +118,7 @@
             <ul>
               <li><strong>A-60.</strong> Услышишь гул, ищи укрытие.</li>
               <li><strong>A-90.</strong> Замри, пока знак на экране не исчезнет.</li>
-              <li><strong>Затвор.</strong> В свежей ветке надо замереть, погасить фонарь и отвернуться.</li>
+              <li><strong>Затвор.</strong> Замри, погаси фонарь и отвернись.</li>
               <li><strong>Минка.</strong> Если из шкафа тихо тикает, ищи другое укрытие.</li>
             </ul>
           </details>
