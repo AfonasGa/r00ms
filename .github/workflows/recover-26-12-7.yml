@@ -1,0 +1,47 @@
+name: Publish r00ms 26.12.7
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/recover-26-12-7.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47832551809
+          pattern: r00ms-*
+          merge-multiple: true
+          path: release
+      - name: Verify downloads
+        run: |
+          set -euo pipefail
+          unzip -tq release/r00ms-v26.12.7-windows-x86_64.zip
+          unzip -tq release/r00ms-v26.12.7-linux-x86_64.zip
+          unzip -tq release/r00ms.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v26.12.7
+          name: r00ms v26.12.7
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          body: |
+            Новые комнаты, пост наблюдения A-100 и Минка. Обновлены фонари, руки Dummi и анимации перезарядки. В трёх слотах можно носить адреналин, а батарейки сразу пополняют запас.
+
+            Сборки для Windows, Linux и Android готовы. iOS в этот выпуск пока не входит.
+
+            [Сайт и трейлер](https://afonasga.github.io/r00ms/)
+          files: |
+            release/r00ms-v26.12.7-windows-x86_64.zip
+            release/r00ms-v26.12.7-linux-x86_64.zip
+            release/r00ms.apk
