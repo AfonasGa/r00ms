@@ -1,0 +1,114 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="Texture2D" path="res://assets/textures/darkroom/print_0.svg" id="photo0"]
+[ext_resource type="Texture2D" path="res://assets/textures/darkroom/print_1.svg" id="photo1"]
+[ext_resource type="Texture2D" path="res://assets/textures/darkroom/print_2.svg" id="photo2"]
+[ext_resource type="Shader" path="res://scripts/rooms/darkroom_print.gdshader" id="shader"]
+
+[sub_resource type="ShaderMaterial" id="Development"]
+resource_local_to_scene = true
+shader = ExtResource("shader")
+shader_parameter/print_texture = ExtResource("photo2")
+shader_parameter/developed = 0.0
+
+[sub_resource type="StandardMaterial3D" id="Print0"]
+shading_mode = 0
+albedo_color = Color(0.7, 0.62, 0.56, 1)
+albedo_texture = ExtResource("photo0")
+
+[sub_resource type="StandardMaterial3D" id="Print1"]
+shading_mode = 0
+albedo_color = Color(0.7, 0.62, 0.56, 1)
+albedo_texture = ExtResource("photo1")
+
+[sub_resource type="StandardMaterial3D" id="Steel"]
+albedo_color = Color(0.26, 0.24, 0.22, 1)
+metallic = 0.62
+roughness = 0.47
+
+[sub_resource type="BoxMesh" id="CounterMesh"]
+material = SubResource("Steel")
+size = Vector3(0.78, 0.90, 3.65)
+
+[sub_resource type="BoxShape3D" id="CounterShape"]
+size = Vector3(0.78, 0.90, 3.65)
+
+[sub_resource type="BoxMesh" id="Tray"]
+material = SubResource("Steel")
+size = Vector3(0.56, 0.05, 0.73)
+
+[sub_resource type="BoxMesh" id="Rail"]
+material = SubResource("Steel")
+size = Vector3(0.045, 0.045, 3.65)
+
+[sub_resource type="QuadMesh" id="Paper"]
+size = Vector2(0.96, 0.72)
+
+[sub_resource type="StandardMaterial3D" id="BulbMaterial"]
+shading_mode = 0
+albedo_color = Color(1, 0.16, 0.087, 1)
+
+[sub_resource type="BoxMesh" id="Bulb"]
+material = SubResource("BulbMaterial")
+size = Vector3(0.20, 0.17, 0.58)
+
+[node name="Darkroom" instance=ExtResource("1")]
+room_type = "darkroom"
+
+[node name="Counter" type="StaticBody3D" parent="."]
+position = Vector3(-3.76, 0.45, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Counter"]
+mesh = SubResource("CounterMesh")
+
+[node name="Collision" type="CollisionShape3D" parent="Counter"]
+shape = SubResource("CounterShape")
+
+[node name="Rail" type="MeshInstance3D" parent="."]
+position = Vector3(-4.16, 2.28, 0)
+mesh = SubResource("Rail")
+
+[node name="Safelight" type="MeshInstance3D" parent="."]
+position = Vector3(-4.05, 2.90, 0)
+mesh = SubResource("Bulb")
+
+[node name="SafelightGlow" type="OmniLight3D" parent="Safelight"]
+position = Vector3(0.18, -0.10, 0)
+light_color = Color(1, 0.22, 0.13, 1)
+light_energy = 1.65
+omni_range = 7.5
+omni_attenuation = 0.9
+metadata/independent_light = true
+
+[node name="Tray0" type="MeshInstance3D" parent="."]
+position = Vector3(-3.76, 0.925, 1.22)
+mesh = SubResource("Tray")
+
+[node name="Print0" type="MeshInstance3D" parent="."]
+position = Vector3(-4.16, 1.90, 1.22)
+rotation = Vector3(0, 1.5707963, 0)
+mesh = SubResource("Paper")
+material_override = SubResource("Print0")
+
+
+[node name="Tray1" type="MeshInstance3D" parent="."]
+position = Vector3(-3.76, 0.925, 0)
+mesh = SubResource("Tray")
+
+[node name="Print1" type="MeshInstance3D" parent="."]
+position = Vector3(-4.16, 1.90, 0)
+rotation = Vector3(0, 1.5707963, 0)
+mesh = SubResource("Paper")
+material_override = SubResource("Print1")
+
+
+[node name="Tray2" type="MeshInstance3D" parent="."]
+position = Vector3(-3.76, 0.925, -1.22)
+mesh = SubResource("Tray")
+
+[node name="DevelopingPrint" type="MeshInstance3D" parent="."]
+position = Vector3(-4.16, 1.90, -1.22)
+rotation = Vector3(0, 1.5707963, 0)
+mesh = SubResource("Paper")
+material_override = SubResource("Development")

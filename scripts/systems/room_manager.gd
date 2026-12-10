@@ -7,6 +7,8 @@ signal door_hit_stop(position: Vector3)
 ## Eliminates procedural room construction in code and prevents GC frame hitches via per-type pooling.
 
 const ROOM_SCENE_PATHS := {
+	"darkroom": "res://scenes/rooms/room_variants/darkroom.tscn",
+	"freight_lift": "res://scenes/rooms/room_variants/freight_lift.tscn",
 	"observation_post": "res://scenes/rooms/room_variants/observation_post.tscn",
 	"after_the_run": "res://scenes/rooms/room_variants/after_the_run.tscn",
 	"lobby": "res://scenes/rooms/room_lobby.tscn",
@@ -62,6 +64,7 @@ const STRAIGHT_POOL: Array[String] = [
 ]
 
 const MID_RUN_ROOMS: Array[String] = [
+	"freight_lift",
 	"archive_aisles",
 	"records_counter",
 	"service_zigzag",
@@ -89,17 +92,23 @@ var next_room_index := 0
 var highest_opened := 0
 var current_room_idx := 0
 
+var _terminal_found := false
 var power_out := false
 var door50_flicker_active := false
 var door50_flicker_t := 0.0
 
 var _room_scenes: Dictionary = {}
 var _room_pool: Dictionary = {} # room_type -> Array[RoomScene]
+var _room_light_tweens: Dictionary = {}
+var _rear_wall: StaticBody3D
+var _sealed_room: RoomScene
 
 
 func initialize(container: Node3D, shared_assets: RoomAssets) -> void:
 	rooms_container = container
 	assets = shared_assets
+	var wall_size := Vector3(RoomScene.HALF_W * 2.0, RoomScene.CEIL_H, RoomScene.WALL_THICK)
+	_rear_wall = assets.add_cached_box(container, "RearWall", Vector3.ZERO, wall_size, assets.wall_mat, true) as StaticBody3D
 	_room_scenes.clear()
 	for rtype in ROOM_SCENE_PATHS.keys():
 		var path: String = ROOM_SCENE_PATHS[rtype]
@@ -120,10 +129,14 @@ static func rotate_right(d: Vector3) -> Vector3:
 
 
 func _pick_room_type(room_index: int, turn_type: int, rng: RandomNumberGenerator) -> String:
+	if room_index == 75:
+		return "darkroom"
 	if room_index == 100:
 		return "observation_post"
 	if room_index == 0 or (room_index % 50 == 0 and turn_type == 0):
 		return "lobby"
+	if room_index == 1:
+		return "new_2_locker"
 	if turn_type == -1:
 		return "l_turn_left"
 	if turn_type == 1:
@@ -175,6 +188,10 @@ func _acquire_room_scene(rtype: String) -> RoomScene:
 func _release_room_scene(r: RoomScene) -> void:
 	if not is_instance_valid(r):
 		return
+	_cancel_room_light_tweens(r)
+	for i in range(opening_doors.size() - 1, -1, -1):
+		if opening_doors[i].get("pivot") == r.door_pivot:
+			opening_doors.remove_at(i)
 	var rtype := r.room_type
 	r.reset_for_pool(assets)
 	# CRITICAL: detach from SceneTree while pooled so physics StaticBody3Ds never remain as invisible walls!
@@ -194,7 +211,9 @@ func reset_world(forced_seed: int, render_quality: int, lights_out_mod: bool, ha
 		_release_room_scene(r)
 	rooms.clear()
 	room_by_idx.clear()
+	_sealed_room = null
 	occupied_cells.clear()
+	_terminal_found = false
 	opening_doors.clear()
 
 	if forced_seed > 0:
@@ -210,7 +229,7 @@ func reset_world(forced_seed: int, render_quality: int, lights_out_mod: bool, ha
 	next_room_index = start_room_idx
 	highest_opened = start_room_idx
 	current_room_idx = start_room_idx
-	power_out = lights_out_mod
+	power_out = lights_out_mod or start_room_idx >= 50
 	door50_flicker_active = false
 	door50_flicker_t = 0.0
 
@@ -258,7 +277,7 @@ func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int, 
 	next_room_index += 1
 	var cell := next_cell
 	var in_dir := next_in_dir
-	occupied_cells[cell] = true
+	occupied_cells[cell] = idx
 
 	# Strictly deterministic per-room RNG derived ONLY from (world_seed, idx)
 	var room_rng := RandomNumberGenerator.new()
@@ -268,7 +287,7 @@ func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int, 
 	room_rng.seed = mixed_seed
 
 	var out_dir := in_dir
-	if idx >= 2 and idx != 100:
+	if idx >= 2 and idx != 75 and idx != 100:
 		var roll := room_rng.randf()
 		var cand := in_dir
 		if roll < 0.17:
@@ -298,8 +317,24 @@ func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int, 
 		return null
 
 	# Dark rooms never appear before room 50 unless lights_out / power_out is active
-	var is_dark := rtype != "observation_post" and (power_out or (idx == 50) or (idx > 50 and rtype != "lobby" and room_rng.randf() < 0.30))
+	var is_dark := rtype == "darkroom" or (rtype != "observation_post" and (power_out or (idx == 50) or (idx > 50 and rtype != "lobby" and room_rng.randf() < 0.30)))
 	r.configure_room(idx, cell, in_dir, out_dir, is_dark, assets, room_rng, haste_enabled, rooms.is_empty())
+	if idx >= 10 and not _terminal_found:
+		var loot_index := 0
+		for pickup in r._dynamic_nodes.duplicate():
+			if pickup.get_meta("pickup_kind", "") not in ["battery", "adrenaline"] or r.room_type == "lobby":
+				continue
+			loot_index += 1
+			var loot_rng := RandomNumberGenerator.new()
+			loot_rng.seed = mixed_seed + loot_index * 69069
+			if loot_rng.randf() >= 0.01:
+				continue
+			r._spawn_pickup_at(assets, pickup.position, "terminal_cross", RoomsI18n.t("item_terminal_cross"))
+			r._dynamic_nodes.erase(pickup)
+			r.remove_child(pickup)
+			pickup.queue_free()
+			_terminal_found = true
+			break
 	rooms.append(r)
 	room_by_idx[idx] = r
 
@@ -313,15 +348,30 @@ func spawn_next_room(render_quality: int, haste_enabled: bool, vis_radius: int, 
 		var old_r: RoomScene = rooms.pop_front()
 		room_by_idx.erase(old_r.index)
 		_release_room_scene(old_r)
-	update_room_visibility(vis_radius)
+	_update_rear_wall()
+	r.set_culled_visible(absi(idx - current_room_idx) <= vis_radius)
 	return r
 
 
+func _update_rear_wall() -> void:
+	var oldest := rooms[0]
+	if oldest == _sealed_room:
+		return
+	_sealed_room = oldest
+	var lobby_wall := oldest.get_node_or_null("LobbyBackWall") as StaticBody3D
+	var has_entrance_wall := lobby_wall != null and lobby_wall.collision_layer != 0
+	_rear_wall.visible = not has_entrance_wall
+	_rear_wall.collision_layer = 0 if has_entrance_wall else 1
+	_rear_wall.rotation.y = oldest.rotation.y
+	_rear_wall.position = oldest.center_pos - oldest.in_dir * (RoomScene.HALF_CELL + RoomScene.WALL_THICK * 0.5)
+	_rear_wall.position.y = RoomScene.CEIL_H * 0.5
+
+
 func ensure_ahead_rooms(render_quality: int, haste_enabled: bool, vis_radius: int) -> void:
-	var min_keep := 9 if render_quality == SettingsManager.RenderQuality.MOBILE_OPT else 14
 	var ahead_keep := 4 if render_quality == SettingsManager.RenderQuality.MOBILE_OPT else 6
-	while rooms.size() < min_keep or rooms[-1].index < highest_opened + ahead_keep:
-		spawn_next_room(render_quality, haste_enabled, vis_radius)
+	while rooms.is_empty() or rooms[-1].index < highest_opened + ahead_keep:
+		if spawn_next_room(render_quality, haste_enabled, vis_radius) == null:
+			break
 	update_room_visibility(vis_radius)
 
 
@@ -361,7 +411,7 @@ func process_door50_flicker(delta: float) -> bool:
 	door50_flicker_t -= delta
 	var f_val := randf()
 	for r in rooms:
-		if not is_instance_valid(r) or not r.visible:
+		if not is_instance_valid(r) or not r.visible or r.room_type == "observation_post":
 			continue
 		for om in r.ceiling_lights:
 			if is_instance_valid(om):
@@ -373,7 +423,7 @@ func process_door50_flicker(delta: float) -> bool:
 	return false
 
 
-func trigger_power_outage(audio: RoomsAudio) -> bool:
+func trigger_power_outage(audio: RoomsAudio, animate: bool = true) -> bool:
 	if power_out:
 		return false
 	power_out = true
@@ -383,7 +433,11 @@ func trigger_power_outage(audio: RoomsAudio) -> bool:
 	for r in rooms:
 		if r.room_type == "observation_post":
 			continue
+		_cancel_room_light_tweens(r)
 		r.is_dark_room = true
+		if not animate:
+			r.set_lights_active(false, assets)
+			continue
 		for i in range(r.ceiling_lights.size()):
 			var omni := r.ceiling_lights[i]
 			var base_e := r.light_base_energies[i]
@@ -391,7 +445,7 @@ func trigger_power_outage(audio: RoomsAudio) -> bool:
 			if not is_instance_valid(omni):
 				continue
 			var wr_omni: WeakRef = weakref(omni)
-			var tw := create_tween()
+			var tw := _new_room_light_tween(r)
 			tw.tween_property(omni, "light_energy", base_e * 1.45, 0.04)
 			tw.tween_property(omni, "light_energy", 0.02, 0.06)
 			tw.tween_property(omni, "light_energy", base_e * 1.25, 0.05)
@@ -410,7 +464,7 @@ func trigger_power_outage(audio: RoomsAudio) -> bool:
 				continue
 			var wr_m: WeakRef = weakref(m)
 			var wr_assets: WeakRef = weakref(assets)
-			var mtw := create_tween()
+			var mtw := _new_room_light_tween(r)
 			mtw.tween_interval(0.40)
 			mtw.tween_callback(func() -> void:
 				var ref_m: Variant = wr_m.get_ref()
@@ -423,8 +477,10 @@ func trigger_power_outage(audio: RoomsAudio) -> bool:
 
 func restore_power() -> void:
 	power_out = false
+	door50_flicker_active = false
 	for r in rooms:
 		if is_instance_valid(r):
+			_cancel_room_light_tweens(r)
 			r.is_dark_room = false
 			r.set_lights_active(true, assets)
 
@@ -435,16 +491,31 @@ func flicker_nearby_lights(duration: float) -> void:
 	for r in rooms:
 		if not is_instance_valid(r) or r.is_dark_room or not r.visible:
 			continue
+		_cancel_room_light_tweens(r)
 		for i in range(r.ceiling_lights.size()):
 			var omni := r.ceiling_lights[i]
 			if not is_instance_valid(omni):
 				continue
 			var base_e := r.light_base_energies[i]
-			var tw := create_tween()
+			var tw := _new_room_light_tween(r)
 			tw.tween_property(omni, "light_energy", base_e * 0.12, 0.08)
 			tw.tween_property(omni, "light_energy", base_e, 0.12)
 			tw.tween_property(omni, "light_energy", base_e * 0.05, 0.09)
 			tw.tween_property(omni, "light_energy", base_e, duration * 0.25)
+
+
+func _new_room_light_tween(room: RoomScene) -> Tween:
+	var tween := create_tween()
+	var tweens: Array = _room_light_tweens.get(room, [])
+	tweens.append(tween)
+	_room_light_tweens[room] = tweens
+	return tween
+
+
+func _cancel_room_light_tweens(room: RoomScene) -> void:
+	for tween: Tween in _room_light_tweens.get(room, []):
+		tween.kill()
+	_room_light_tweens.erase(room)
 
 
 func break_door_by_a60(r_idx: int, is_prime: bool, imprint_tex: Texture2D, rng: RandomNumberGenerator, audio: RoomsAudio) -> bool:
@@ -530,13 +601,13 @@ func get_room_idx_near(pos: Vector3) -> int:
 
 
 func update_player_current_room(player_pos: Vector3, vis_radius: int) -> bool:
-	var prev_room := current_room_idx
-	var max_d_sq := (RoomScene.CELL_SIZE * 0.52) * (RoomScene.CELL_SIZE * 0.52)
-	for r in rooms:
-		if r.center_pos.distance_squared_to(player_pos) < max_d_sq:
-			current_room_idx = r.index
-			break
-	if current_room_idx != prev_room:
-		update_room_visibility(vis_radius)
-		return true
-	return false
+	var cell := Vector2i(
+		floori(player_pos.x / RoomScene.CELL_SIZE + 0.5),
+		floori(player_pos.z / RoomScene.CELL_SIZE + 0.5)
+	)
+	var room_index := int(occupied_cells.get(cell, current_room_idx))
+	if room_index == current_room_idx or not room_by_idx.has(room_index):
+		return false
+	current_room_idx = room_index
+	update_room_visibility(vis_radius)
+	return true

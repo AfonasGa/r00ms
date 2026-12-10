@@ -614,30 +614,46 @@ func repel_darkness_with_flashlight() -> void:
 		dk.visible = false
 
 
+func _door_encounter(room_num: int, allow_a90: bool = true, allow_mimic: bool = true) -> String:
+	var roll := RandomNumberGenerator.new()
+	roll.seed = int(room_mgr.world_seed) * 65537 + room_num * 104729 + 81371
+	var a120_roll := roll.randf()
+	var a90_roll := roll.randf()
+	var mimic_roll := roll.randf()
+	if room_num > 120 and a120_roll < clampf(0.20 + float(room_num - 120) * 0.001, 0.20, 0.36):
+		return "A-120"
+	if allow_a90 and room_num >= 90 and a90_roll < 0.16:
+		return "A-90"
+	if allow_mimic and room_num >= 65 and mimic_roll < clampf(0.06 + float(room_num - 65) * 0.0007, 0.06, 0.13):
+		return "A-160"
+	return ""
+
+
+func forecast_door_room() -> int:
+	for room_num in range(maxi(65, room_mgr.highest_opened + 1), 300):
+		if room_num in [100, 120, 160] or room_mgr.is_safe_room(room_num):
+			continue
+		if not _door_encounter(room_num).is_empty():
+			return room_num
+	return -1
+
+
 func maybe_spawn_door_entities(room_num: int) -> void:
-	if not is_authority() or a60_active or a120_active or a160_active:
+	if not is_authority() or room_mgr.is_safe_room(room_num) or a60_active or a120_active or a160_active:
 		return
 	if room_num == 120:
 		spawn_a120()
-	elif room_num > 120:
-		var chance_120 := clampf(0.20 + float(room_num - 120) * 0.001, 0.20, 0.36)
-		if rng.randf() < chance_120:
-			spawn_a120()
-			return
-
-	if room_num >= 90 and not a085_active and a90_phase == 0 and not player_ctrl.is_hiding:
-		# Door opening trigger for A-90 after room 90
-		if rng.randf() < 0.16 and a90_cooldown < 12.0:
-			a90_cooldown = 0.0
-			start_a90_local()
-			return
-
+		return
 	if room_num == 160:
 		spawn_a160()
-	elif room_num >= 65 and not a085_active:
-		var chance_160 := clampf(0.06 + float(room_num - 65) * 0.0007, 0.06, 0.13)
-		if rng.randf() < chance_160:
-			spawn_a160()
+		return
+	var allow_a90 := not a085_active and a90_phase == 0 and not player_ctrl.is_hiding and a90_cooldown < 12.0
+	match _door_encounter(room_num, allow_a90, not a085_active):
+		"A-120": spawn_a120()
+		"A-90":
+			a90_cooldown = 0.0
+			start_a90_local()
+		"A-160": spawn_a160()
 
 
 func process_spawners(delta: float, active_modifiers: Dictionary) -> void:
@@ -907,7 +923,7 @@ func process_entities(delta: float, is_playing: bool, is_dead: bool) -> void:
 			_ent_sync_accum = 0.0
 			send_ent_sync = true
 
-	if a60_active:
+	if a60_active and not _terminal_blocks("A-60'" if a60_is_prime else "A-60"):
 		a60_node.visible = not is_dead
 		a60_anim_timer += delta
 		var flip_interval := 0.035 if a60_is_prime else 0.045
@@ -1003,6 +1019,8 @@ func process_entities(delta: float, is_playing: bool, is_dead: bool) -> void:
 			if is_playing and a60_phase == 2 and a60_is_prime and player_ctrl.is_hiding and player_ctrl.hiding_kind == "under_desk" and d_player <= 11.5 and not a60_prime_table_burned:
 				a60_prime_table_burned = true
 				if rng.randf() < 0.90:
+					if _terminal_intercept("A-60'"):
+						return
 					player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, 0.06)
 					game.call("damage_player", 20, "A-60'", Color(0.95, 0.32, 0.14, 0.62), {"distance": d_player, "table_burn": true})
 					return
@@ -1015,11 +1033,15 @@ func process_entities(delta: float, is_playing: bool, is_dead: bool) -> void:
 				if hit.is_empty():
 					if a60_is_prime:
 						if a60_prime_hit_cd <= 0.0:
+							if _terminal_intercept("A-60'"):
+								return
 							a60_prime_hit_cd = 1.2
 							player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, 0.08)
 							game.call("damage_player", 35, "A-60'", Color(0.35, 0.90, 1.0, 0.65), {"distance": d_player})
 							return
 					else:
+						if _terminal_intercept("A-60"):
+							return
 						a60_scare_rect.visible = true
 						a60_scare_rect.texture = a60_sprite.texture
 						a60_scare_rect.modulate = Color(1.0, 0.92, 0.92, 0.96)
@@ -1087,7 +1109,7 @@ func process_entities(delta: float, is_playing: bool, is_dead: bool) -> void:
 	if a120_hit_cd > 0.0:
 		a120_hit_cd = maxf(a120_hit_cd - delta, 0.0)
 
-	if a120_active:
+	if a120_active and not _terminal_blocks("A-120"):
 		a120_node.visible = not is_dead
 		var d120 := a120_node.global_position.distance_to(cam.global_position)
 		var drum_hit := audio.update_a120_mix(delta, d120, a120_phase) if not is_dead else false
@@ -1212,6 +1234,8 @@ func process_entities(delta: float, is_playing: bool, is_dead: bool) -> void:
 func _handle_a120_hit() -> void:
 	if player_ctrl.is_hiding:
 		return
+	if _terminal_intercept("A-120"):
+		return
 	a120_hit_cd = 1.5
 	a120_active = false
 	a120_phase = 0
@@ -1231,6 +1255,8 @@ func _handle_a120_hit() -> void:
 
 
 func process_a90(delta: float, active_modifiers: Dictionary) -> void:
+	if _terminal_blocks("A-90"):
+		return
 	var scare_rect := ui_mgr.get_node_ref("a90_scare_rect") as TextureRect
 	if a90_scare_timer > 0.0:
 		a90_scare_timer = maxf(a90_scare_timer - delta, 0.0)
@@ -1305,6 +1331,8 @@ func process_a90(delta: float, active_modifiers: Dictionary) -> void:
 		var turned := absf(wrapf(player_ctrl.target_yaw - a90_start_yaw, -PI, PI)) > 0.024 or absf(player_ctrl.target_pitch - a90_start_pitch) > 0.024
 		var key_press := Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_SPACE) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 		if a90_grace <= 0.0 and (moved or turned or key_press):
+			if _terminal_intercept("A-90"):
+				return
 			a90_phase = 0
 			a90_hits += 1
 			a90_root.visible = false
@@ -1498,7 +1526,7 @@ func handle_remote_event(msg: Dictionary, is_playing: bool, is_dead: bool) -> bo
 		if p_arr is Array and (p_arr as Array).size() >= 3:
 			var a: Array = p_arr
 			_net_a60_tgt = Vector3(float(a[0]), float(a[1]), float(a[2]))
-			if a60_active:
+			if a60_active and not _terminal_blocks("A-60'" if a60_is_prime else "A-60"):
 				a60_phase = int(msg.get("ph", 2))
 		return true
 	if kind == "a60_brk":
@@ -1522,7 +1550,7 @@ func handle_remote_event(msg: Dictionary, is_playing: bool, is_dead: bool) -> bo
 		if p120 is Array and (p120 as Array).size() >= 3:
 			var a2: Array = p120
 			_net_a120_tgt = Vector3(float(a2[0]), float(a2[1]), float(a2[2]))
-			if a120_active:
+			if a120_active and not _terminal_blocks("A-120"):
 				a120_phase = int(msg.get("ph", 1))
 				a120_substage = int(msg.get("ss", 0))
 		return true
@@ -1568,6 +1596,8 @@ func start_a075_local(spawn_pos: Vector3) -> void:
 
 
 func process_a075(delta: float, is_playing: bool, is_dead: bool, active_modifiers: Dictionary) -> void:
+	if _terminal_blocks("A-075"):
+		return
 	update_a075_flash_fx(delta)
 
 	if not a075_active:
@@ -1708,6 +1738,8 @@ func _check_a075_player_exposed() -> float:
 
 
 func _trigger_a075_flash_attack() -> void:
+	if _terminal_intercept("A-075"):
+		return
 	if player_ctrl.admin.god_mode and bool(game.call("can_use_admin")):
 		_finish_a075_attack()
 		return
@@ -2060,6 +2092,8 @@ func _a085_throw_caught_players() -> void:
 			var launch_spd := clampf(horiz.length() * 2.55, 10.5, 14.5)
 			var launch_vel := horiz.normalized() * launch_spd + Vector3(0.0, 5.2, 0.0)
 
+			if _terminal_intercept("A-085"):
+				return
 			audio.play_a085_pass()
 			player_ctrl.force_eject_from_locker_breach(launch_vel, ui_mgr, self)
 			game.call("damage_player", 90, "A-085", Color(0.92, 0.12, 0.12, 0.88), {"a85_locker_breach": true})
@@ -2139,6 +2173,8 @@ func _update_a085_flying_doors(delta: float) -> void:
 
 
 func process_a085(delta: float, is_playing: bool, is_dead: bool, active_modifiers: Dictionary) -> void:
+	if _terminal_blocks("A-085"):
+		return
 	_update_a085_flying_doors(delta)
 
 	if not a085_active:
@@ -2430,6 +2466,8 @@ func _a160_dissolve() -> void:
 
 
 func process_a160(delta: float, is_playing: bool, is_dead: bool, _active_modifiers: Dictionary) -> void:
+	if _terminal_blocks("A-160"):
+		return
 	if not a160_active:
 		if not is_authority():
 			return
@@ -2444,8 +2482,8 @@ func process_a160(delta: float, is_playing: bool, is_dead: bool, _active_modifie
 	a160_node.visible = not is_dead and a160_phase > 0
 	a160_phase_elapsed += delta
 
-	if is_playing and not is_dead and player_ctrl != null and player_ctrl.has_gummy and player_ctrl.active_tool == 1 and not player_ctrl.is_covering_gummy:
-		var is_shaking: bool = (player_ctrl.vm_shake_time > 0.01) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or bool(player_ctrl.shaking_gummy)
+	if is_playing and not is_dead and player_ctrl != null and player_ctrl.has_gummy and player_ctrl.active_tool == 1 and not player_ctrl.is_covering_gummy and not player_ctrl.is_action_locked():
+		var is_shaking: bool = player_ctrl.is_shaking_gummy or player_ctrl.vm_shake_time > 0.01
 		if is_shaking and a160_phase in [1, 2, 3]:
 			var to_ent := (a160_node.global_position + Vector3.UP * 1.0) - cam.global_position
 			var dist := to_ent.length()
@@ -2546,6 +2584,8 @@ func process_a160(delta: float, is_playing: bool, is_dead: bool, _active_modifie
 				player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, 0.075)
 				_a160_dissolve()
 			else:
+				if _terminal_intercept("A-160"):
+					return
 				game.damage_player(65, "A-160", Color(0.85, 0.1, 0.1, 0.8), {"a160_mimic": true})
 				player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, 0.12)
 				_a160_dissolve()
@@ -2565,3 +2605,62 @@ func process_a160(delta: float, is_playing: bool, is_dead: bool, _active_modifie
 			_reset_a160_state()
 			if is_authority() and net != null and net.is_online():
 				net.broadcast_entity_event({"k": "a160_end"}, true)
+
+
+func _terminal_intercept(cause: String) -> bool:
+	return bool(game.get("terminal").intercept(cause))
+
+
+func _terminal_blocks(cause: String) -> bool:
+	return bool(game.get("terminal").blocks(cause))
+
+
+func terminal_target_node(cause: String) -> Node3D:
+	match cause:
+		"A-60", "A-60'": return a60_node
+		"A-120": return a120_node
+		"A-075": return a075_node
+		"A-085": return a085_node
+		"A-160": return a160_node
+	return null
+
+
+func is_terminal_target_active(cause: String) -> bool:
+	match cause:
+		"A-60": return a60_active and not a60_is_prime
+		"A-60'": return a60_active and a60_is_prime
+		"A-120": return a120_active
+		"A-075": return a075_active
+		"A-085": return a085_active
+		"A-90": return a90_phase > 0
+		"A-160": return a160_active
+	return false
+
+
+func remove_terminal_target(cause: String) -> void:
+	match cause:
+		"A-60", "A-60'":
+			a60_active = false
+			a60_phase = 0
+			a60_prime_pending_timer = 0.0
+			a60_prime_chains_left = 0
+			a60_node.hide()
+			ui_mgr.get_node_ref("a60_scare_rect").hide()
+			ui_mgr.get_node_ref("static_rect").hide()
+			audio.stop_a60()
+		"A-120":
+			a120_active = false
+			a120_phase = 0
+			a120_substage = 0
+			a120_node.hide()
+			audio.stop_a120()
+		"A-075":
+			_reset_a075_state()
+		"A-085":
+			_reset_a085_state()
+		"A-90":
+			a90_scare_timer = 0.0
+			ui_mgr.get_node_ref("a90_scare_rect").hide()
+			end_a90()
+		"A-160":
+			_reset_a160_state()

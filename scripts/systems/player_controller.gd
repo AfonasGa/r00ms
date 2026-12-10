@@ -880,9 +880,15 @@ func force_eject_from_locker_breach(launch_vel: Vector3, ui_mgr: UIManager, enti
 
 
 func store_item(kind: String) -> bool:
-	if kind != "adrenaline":
+	if not kind in RoomScene.CONSUMABLES:
 		return false
-	var slot := inventory.find("")
+	var reserved: int = game.get("item_transfer").reserved_slot
+	var terminal_pickup: int = game.get("terminal").pickup_slot
+	var slot := -1
+	for index in range(inventory.size()):
+		if index != reserved and index != terminal_pickup and inventory[index].is_empty():
+			slot = index
+			break
 	if slot < 0:
 		return false
 	inventory[slot] = kind
@@ -892,6 +898,13 @@ func store_item(kind: String) -> bool:
 func use_inventory_slot(slot: int) -> bool:
 	if slot < 0 or slot >= inventory.size() or is_hiding or is_action_locked():
 		return false
+	var phone: Node = game.get("forecast_phone")
+	if phone.get("elapsed") >= 0.0:
+		return false
+	if inventory[slot] == "forecast_phone":
+		return bool(phone.call("use", slot))
+	if inventory[slot] == "terminal_cross":
+		return bool(game.get("terminal").toggle(slot))
 	if inventory[slot] != "adrenaline":
 		return false
 	inventory[slot] = ""

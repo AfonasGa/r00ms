@@ -27,6 +27,7 @@ window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation="sensor_landscape"
+tts/enabled=true
 
 [physics]
 

@@ -96,6 +96,7 @@ var _hs_drum_cd := 0.0
 var _hs_drum_prev_db := -40.0
 var _hs_headless_drum_timer := 0.0
 var _hs_rng := RandomNumberGenerator.new()
+var _terminal_warning: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -151,6 +152,17 @@ func _setup_audio_players() -> void:
 	_sfx_heartbeat = _make_stream_player("res://assets/sound/sfx/heartbeat.wav", false, "Ambient", 2)
 
 	# Foley & UI SFX
+	var speaker_bus := AudioServer.get_bus_index("TerminalSpeaker")
+	if speaker_bus == -1:
+		speaker_bus = AudioServer.bus_count
+		AudioServer.add_bus(speaker_bus)
+		AudioServer.set_bus_name(speaker_bus, "TerminalSpeaker")
+		AudioServer.set_bus_send(speaker_bus, "SFX")
+		var speaker_filter := AudioEffectBandPassFilter.new()
+		speaker_filter.cutoff_hz = 1550.0
+		speaker_filter.resonance = 0.6
+		AudioServer.add_bus_effect(speaker_bus, speaker_filter)
+	_terminal_warning = _make_stream_player("res://assets/sound/sfx/terminal_warning.mp3", false, "TerminalSpeaker")
 	_sfx_menu_confirm = _make_stream_player("res://assets/sound/sfx/menu_confirm.wav", false, "SFX")
 	_sfx_door_open = _make_stream_player("res://assets/sound/sfx/door_open.wav", false, "SFX", 3)
 	_door_impact = load("res://assets/sound/sfx/door_stop.wav") as AudioStream
@@ -583,6 +595,15 @@ func play_room_door(at: Vector3, slam: bool) -> void:
 
 func play_battery_drop(at: Vector3) -> void:
 	_play_door_at(_door_impact, at, -23.0, _hs_rng.randf_range(1.45, 1.67))
+
+
+func play_terminal_warning() -> void:
+	_play_sfx(_terminal_warning, -9.0, 0.97)
+
+
+func stop_terminal_warning() -> void:
+	if is_instance_valid(_terminal_warning):
+		_terminal_warning.stop()
 
 
 func play_door_impact(at: Vector3) -> void:

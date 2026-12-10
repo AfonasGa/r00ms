@@ -22,6 +22,9 @@ emission_energy_multiplier = 0.52
 material = SubResource("screen")
 size = Vector3(0.48, 0.32, 0.018)
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_terminal_chair"]
+size = Vector3(0.46, 0.62, 0.06)
+
 [node name="ObservationPost" instance=ExtResource("1")]
 room_type = "observation_post"
 
@@ -32,6 +35,17 @@ rotation = Vector3(0, 1.5708, 0)
 [node name="Chair" parent="." instance=ExtResource("3")]
 position = Vector3(-2.2, 0, -0.5)
 rotation = Vector3(0, -1.5708, 0)
+
+[node name="TerminalTarget" type="Area3D" parent="Chair"]
+position = Vector3(0, 0.78, -0.2)
+collision_layer = 1
+collision_mask = 0
+monitoring = false
+monitorable = false
+metadata/terminal_chair = true
+
+[node name="Backrest" type="CollisionShape3D" parent="Chair/TerminalTarget"]
+shape = SubResource("BoxShape3D_terminal_chair")
 
 [node name="Sign" type="Label3D" parent="."]
 position = Vector3(-4.06, 2.23, -0.5)

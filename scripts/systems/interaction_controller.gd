@@ -49,6 +49,8 @@ func initialize(
 
 
 func try_interact() -> bool:
+	if bool(game.get("item_transfer").accept()):
+		return true
 	if player_ctrl.is_action_locked():
 		return false
 	if player_ctrl.is_hiding:
@@ -87,6 +89,8 @@ func execute_interact_target(target: Dictionary) -> bool:
 		if node.is_queued_for_deletion() or bool(node.get_meta("picked_up", false)):
 			return false
 		var pkind := String(target["pickup_kind"])
+		if pkind == "terminal_cross" and game.get("net").is_online():
+			return bool(game.get("terminal").request_pickup(node))
 		if pkind in ["gummy", "flashlight"]:
 			return _swap_light_pickup(node, pkind)
 		if pkind != "battery" and not player_ctrl.store_item(pkind):

@@ -1,82 +1,81 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene format=3 uid="uid://bk7vu2ootea00"]
 
-[ext_resource type="Script" path="res://scripts/rooms/rooms_game.gd" id="1_rg"]
-[ext_resource type="Script" path="res://scripts/rooms/rooms_audio.gd" id="2_ra"]
-[ext_resource type="Script" path="res://scripts/rooms/rooms_net.gd" id="3_rn"]
-[ext_resource type="Script" path="res://scripts/systems/settings_manager.gd" id="4_sm"]
-[ext_resource type="Script" path="res://scripts/systems/admin_controller.gd" id="5_ac"]
-[ext_resource type="Script" path="res://scripts/systems/room_manager.gd" id="6_rm"]
-[ext_resource type="Script" path="res://scripts/systems/avatar_manager.gd" id="7_am"]
-[ext_resource type="Script" path="res://scripts/systems/player_controller.gd" id="8_pc"]
-[ext_resource type="Script" path="res://scripts/systems/interaction_controller.gd" id="9_ic"]
-[ext_resource type="Script" path="res://scripts/systems/entity_director.gd" id="10_ed"]
-[ext_resource type="Script" path="res://scripts/systems/ui_manager.gd" id="11_um"]
+[ext_resource type="Script" uid="uid://dsy5e1p5w1j23" path="res://scripts/rooms/rooms_game.gd" id="1_rg"]
+[ext_resource type="Script" uid="uid://delcbhveixspx" path="res://scripts/rooms/rooms_audio.gd" id="2_ra"]
+[ext_resource type="Script" uid="uid://ckwvu72gusegm" path="res://scripts/rooms/rooms_net.gd" id="3_rn"]
+[ext_resource type="Script" uid="uid://nrlwro1l6kkp" path="res://scripts/systems/settings_manager.gd" id="4_sm"]
+[ext_resource type="Script" uid="uid://xj8vw6o32gmp" path="res://scripts/systems/admin_controller.gd" id="5_ac"]
+[ext_resource type="Script" uid="uid://cscq1cttcj5tp" path="res://scripts/systems/room_manager.gd" id="6_rm"]
+[ext_resource type="Script" uid="uid://bxmkngyu0jmcm" path="res://scripts/systems/avatar_manager.gd" id="7_am"]
+[ext_resource type="Script" uid="uid://dyouvftsf44f6" path="res://scripts/systems/player_controller.gd" id="8_pc"]
+[ext_resource type="Script" uid="uid://fikiw21frxqh" path="res://scripts/systems/interaction_controller.gd" id="9_ic"]
+[ext_resource type="Script" uid="uid://bgm6pwi5ld5c0" path="res://scripts/systems/entity_director.gd" id="10_ed"]
+[ext_resource type="Script" uid="uid://cblgl7sb4nywx" path="res://scripts/systems/ui_manager.gd" id="11_um"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
 height = 1.7
 
-[node name="RoomsGame" type="Node3D"]
+[node name="RoomsGame" type="Node3D" unique_id=1775269133]
 script = ExtResource("1_rg")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=615469916]
 
-[node name="RoomsContainer" type="Node3D" parent="."]
+[node name="RoomsContainer" type="Node3D" parent="." unique_id=609527857]
 
-[node name="PlayerBody" type="CharacterBody3D" parent="."]
-position = Vector3(0, 0.05, 2.5)
+[node name="PlayerBody" type="CharacterBody3D" parent="." unique_id=1441206215]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 2.5)
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="PlayerBody"]
-position = Vector3(0, 0.85, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PlayerBody" unique_id=958610109]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
 shape = SubResource("CapsuleShape3D_player")
 
-[node name="Camera3D" type="Camera3D" parent="PlayerBody"]
-position = Vector3(0, 1.48, 0)
+[node name="Camera3D" type="Camera3D" parent="PlayerBody" unique_id=829372849]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.48, 0)
 fov = 74.0
 near = 0.08
 far = 85.0
 
-[node name="Flashlight" type="SpotLight3D" parent="PlayerBody/Camera3D"]
+[node name="Flashlight" type="SpotLight3D" parent="PlayerBody/Camera3D" unique_id=1786786978]
 light_energy = 2.6
-shadow_enabled = false
 spot_range = 24.0
+spot_attenuation = 1.2
 spot_angle = 38.0
 spot_angle_attenuation = 1.4
-spot_attenuation = 1.2
 
-[node name="InteractRay" type="RayCast3D" parent="PlayerBody/Camera3D"]
+[node name="InteractRay" type="RayCast3D" parent="PlayerBody/Camera3D" unique_id=1057577193]
 target_position = Vector3(0, 0, -3.65)
 
-[node name="Systems" type="Node" parent="."]
+[node name="Systems" type="Node" parent="." unique_id=1040312804]
 
-[node name="SettingsManager" type="Node" parent="Systems"]
+[node name="SettingsManager" type="Node" parent="Systems" unique_id=157069331]
 script = ExtResource("4_sm")
 
-[node name="AdminController" type="Node" parent="Systems"]
+[node name="AdminController" type="Node" parent="Systems" unique_id=1574320364]
 script = ExtResource("5_ac")
 
-[node name="RoomManager" type="Node" parent="Systems"]
+[node name="RoomManager" type="Node" parent="Systems" unique_id=672086258]
 script = ExtResource("6_rm")
 
-[node name="AvatarManager" type="Node" parent="Systems"]
+[node name="AvatarManager" type="Node" parent="Systems" unique_id=40634363]
 script = ExtResource("7_am")
 
-[node name="PlayerController" type="Node" parent="Systems"]
+[node name="PlayerController" type="Node" parent="Systems" unique_id=1582264192]
 script = ExtResource("8_pc")
 
-[node name="InteractionController" type="Node" parent="Systems"]
+[node name="InteractionController" type="Node" parent="Systems" unique_id=1940917051]
 script = ExtResource("9_ic")
 
-[node name="EntityDirector" type="Node" parent="Systems"]
+[node name="EntityDirector" type="Node" parent="Systems" unique_id=1865836089]
 script = ExtResource("10_ed")
 
-[node name="UIManager" type="Node" parent="Systems"]
+[node name="UIManager" type="Node" parent="Systems" unique_id=1551853079]
 script = ExtResource("11_um")
 
-[node name="RoomsAudio" type="AudioStreamPlayer" parent="."]
+[node name="RoomsAudio" type="AudioStreamPlayer" parent="." unique_id=1758240758]
 script = ExtResource("2_ra")
 
-[node name="RoomsNet" type="Node" parent="."]
+[node name="RoomsNet" type="Node" parent="." unique_id=1776639057]
 script = ExtResource("3_rn")
 
-[node name="UILayer" type="CanvasLayer" parent="."]
+[node name="UILayer" type="CanvasLayer" parent="." unique_id=537112757]

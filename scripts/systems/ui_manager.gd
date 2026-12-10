@@ -49,8 +49,11 @@ var joy_ring: Panel = null
 var joy_knob: Panel = null
 var mobile_btns: Array[Control] = []
 var inventory_slots: Array[Button] = []
+var _inventory_row: HBoxContainer
 var _inventory_glass: Array[ShaderMaterial] = []
 var _adrenaline_fx: ColorRect
+var _available_release := ""
+const RELEASE_CHECK := preload("res://scripts/systems/release_check.gd")
 
 # Cached shader uniform values to avoid redundant GPU uploads every physics tick
 var _last_vitals: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0)
@@ -155,6 +158,10 @@ func _build_debug_panel() -> void:
 		var name := String(type).replace("_", " ").capitalize()
 		if type == "after_the_run" and RoomsI18n.lang == "ru":
 			name = "После пробежки"
+		elif type == "darkroom" and RoomsI18n.lang == "ru":
+			name = "Фотолаборатория"
+		elif type == "freight_lift" and RoomsI18n.lang == "ru":
+			name = "Грузовой лифт"
 		_debug_room_list.add_item(name)
 		_debug_room_list.set_item_metadata(_debug_room_list.item_count - 1, type)
 	_debug_room_list.item_selected.connect(_select_debug_room)
@@ -401,23 +408,8 @@ void fragment() {
 	root.add_child(dmg_flash)
 	ui["dmg_flash"] = dmg_flash
 
-	var iris_sh := Shader.new()
-	iris_sh.code = """shader_type canvas_item;
-uniform float shrink_amt : hint_range(0.0, 1.0) = 0.0;
-uniform float red_amt : hint_range(0.0, 1.0) = 0.0;
-void fragment() {
-	vec2 d = abs(UV - vec2(0.5)) * 2.0;
-	float rx = max(mix(1.25, 0.001, pow(shrink_amt, 0.72)), 0.001);
-	float ry = max(mix(1.25, 0.001, pow(shrink_amt, 0.92)), 0.001);
-	float ell = length(vec2(d.x / rx, d.y / ry));
-	float black_mask = smoothstep(0.72, 1.05, ell) * smoothstep(0.02, 0.25, shrink_amt);
-	if (shrink_amt >= 0.985) { black_mask = 1.0; }
-	float edge = smoothstep(0.14, 0.70, length(UV - 0.5));
-	vec3 col = vec3(0.25, 0.035, 0.028) * red_amt * (1.0 - black_mask);
-	COLOR = vec4(col, max(black_mask, red_amt * (0.12 + 0.73 * edge)));
-}"""
 	var iris_mat := ShaderMaterial.new()
-	iris_mat.shader = iris_sh
+	iris_mat.shader = preload("res://scripts/ui/entity_death.gdshader")
 	var death_iris := ColorRect.new()
 	death_iris.set_anchors_preset(Control.PRESET_FULL_RECT)
 	death_iris.material = iris_mat
@@ -530,8 +522,12 @@ void fragment() {
 	float alpha = clamp(max(f_a, w_a), 0.0, 0.98);
 	if (blind_burn > 0.001) {
 		// Seared shutter aperture ring + retinal burnout fading from blinding white to dead black
-		float ring = exp(-pow((r - (0.24 - blind_burn * 0.08)) / 0.042, 2.0));
-		float inner_spot = smoothstep(0.26, 0.0, r) * smoothstep(0.15, 0.72, blind_burn);
+		vec2 blades = vec2(abs(c.x), c.y);
+		float aperture = max(abs(blades.y), dot(blades, vec2(0.866, 0.5)));
+		aperture = max(aperture, dot(blades, vec2(0.866, -0.5)));
+		float radius = mix(0.30, 0.045, blind_burn);
+		float ring = exp(-pow((aperture - radius) / 0.025, 2.0));
+		float inner_spot = (1.0 - smoothstep(0.0, 0.26, r)) * smoothstep(0.15, 0.72, blind_burn);
 		float dark_phase = smoothstep(0.42, 0.96, blind_burn);
 		vec3 burn_col = mix(vec3(1.0, 0.99, 0.94), vec3(0.02, 0.015, 0.02), dark_phase);
 		// Seared amber-cyan negative afterimage glows briefly against the creeping blindness
@@ -651,14 +647,11 @@ func _build_inventory(hud_group: Control) -> void:
 	slots.add_theme_constant_override("separation", 10)
 	hud_group.add_child(slots)
 	slots.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	slots.offset_left = -103
-	slots.offset_right = 103
-	slots.offset_top = -79
 	slots.offset_bottom = -17
+	_inventory_row = slots
 	var bare := StyleBoxEmpty.new()
 	for i in range(3):
 		var slot := Button.new()
-		slot.custom_minimum_size = Vector2(62, 62)
 		slot.focus_mode = Control.FOCUS_NONE
 		for style in ["normal", "hover", "pressed", "disabled", "focus"]:
 			slot.add_theme_stylebox_override(style, bare)
@@ -668,7 +661,6 @@ func _build_inventory(hud_group: Control) -> void:
 		var glass := ColorRect.new()
 		glass.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var material := ShaderMaterial.new()
-		material.shader = preload("res://scripts/ui/inventory_glass.gdshader")
 		glass.material = material
 		slot.add_child(glass)
 		glass.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -685,6 +677,24 @@ func _build_inventory(hud_group: Control) -> void:
 		key.offset_top = 9
 		_inventory_glass.append(material)
 		inventory_slots.append(slot)
+	update_inventory_style()
+
+
+func update_inventory_style() -> void:
+	if _inventory_row == null:
+		return
+	var touch := settings.mobile_controls_enabled
+	var economy := settings.render_quality == SettingsManager.RenderQuality.MOBILE_OPT
+	var shader := preload("res://scripts/ui/inventory_glass_mobile.gdshader") if economy else preload("res://scripts/ui/inventory_glass.gdshader")
+	var diameter := 68.0 if touch else 62.0
+	var half_width := (diameter * inventory_slots.size() + 20.0) * 0.5
+	_inventory_row.offset_left = -half_width
+	_inventory_row.offset_right = half_width
+	_inventory_row.offset_top = _inventory_row.offset_bottom - diameter
+	for i in range(inventory_slots.size()):
+		inventory_slots[i].custom_minimum_size = Vector2(diameter, diameter)
+		if _inventory_glass[i].shader != shader:
+			_inventory_glass[i].shader = shader
 	refresh_inventory()
 
 
@@ -700,6 +710,8 @@ func inventory_slot_at(point: Vector2) -> int:
 func use_inventory(slot: int) -> void:
 	if chat_open or int(game.get("state")) != 0:
 		return
+	if bool(game.get("item_transfer").locked(slot)):
+		return
 	if player_ctrl.use_inventory_slot(slot):
 		refresh_inventory()
 
@@ -709,6 +721,8 @@ func refresh_inventory() -> void:
 		var slot := inventory_slots[i]
 		var item := player_ctrl.inventory[i]
 		_inventory_glass[i].set_shader_parameter("occupied", 0.0 if item.is_empty() else 1.0)
+		_inventory_glass[i].set_shader_parameter("terminal_item", item == "terminal_cross")
+		_inventory_glass[i].set_shader_parameter("phone_item", item == "forecast_phone")
 		slot.disabled = item.is_empty()
 		slot.tooltip_text = "" if item.is_empty() else RoomsI18n.t("item_" + item)
 
@@ -921,6 +935,26 @@ void fragment() {
 	var v_play: VBoxContainer = make_view.call("play")
 	var v_multi: VBoxContainer = make_view.call("multi")
 	var v_credits: VBoxContainer = make_view.call("credits")
+	var update := Button.new()
+	update.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	update.offset_left = -282
+	update.offset_right = -28
+	update.offset_top = 72
+	update.offset_bottom = 110
+	RoomsUI.style_button(update, RoomsUI.LAMP, 13)
+	update.pressed.connect(func() -> void:
+		audio.play_menu_confirm()
+		OS.shell_open(RELEASE_CHECK.RELEASES + "/tag/v" + _available_release)
+	)
+	update.hide()
+	menu.add_child(update)
+	ui["menu_update"] = update
+	var release_check := RELEASE_CHECK.new()
+	release_check.update_available.connect(func(version: String) -> void:
+		_available_release = version
+		_update_release_button()
+	)
+	add_child(release_check)
 
 	make_item.call(v_main, "Play", func() -> void: game.call("menu_begin_game", false, ""), 34, "m_btn_start")
 	var start_room := Label.new()
@@ -1001,6 +1035,8 @@ void fragment() {
 	ui["lbl_waiting_host"] = lbl_waiting
 
 	make_item.call(v_multi, "dummi face", func() -> void: open_face_editor(), 22, "m_btn_multi_face")
+	var rejoin: Button = make_item.call(v_multi, RoomsI18n.t("menu_lan_rejoin"), net.rejoin_lan, 21, "m_btn_lan_rejoin")
+	rejoin.visible = net.can_rejoin_lan()
 
 	make_item.call(v_multi, "local network (host)", func() -> void:
 		if net != null:
@@ -1216,6 +1252,15 @@ void fragment() {
 
 	menu.resized.connect(_layout_main_menu)
 	set_menu_view("main", false)
+
+
+func _update_release_button() -> void:
+	var button := ui.get("menu_update") as Button
+	if button == null or _available_release.is_empty():
+		return
+	var caption := "Доступно обновление %s" if RoomsI18n.lang == "ru" else "Update %s available"
+	button.text = caption % _available_release
+	button.visible = menu_view == "main"
 
 
 func _layout_main_menu() -> void:
@@ -2051,7 +2096,7 @@ func _build_architect_and_spectate(root: Control) -> void:
 	b_sp_r.offset_top = -36
 	b_sp_r.text = "Рестарт [R]"
 	RoomsUI.style_button(b_sp_r, Color(1.0, 0.72, 0.25), 13)
-	b_sp_r.pressed.connect(func() -> void: game.call("reset_run", -1))
+	b_sp_r.pressed.connect(func() -> void: game.call("restart_from_checkpoint"))
 	spec_bar.add_child(b_sp_r)
 	ui["b_sp_r"] = b_sp_r
 
@@ -2352,6 +2397,7 @@ func apply_localization() -> void:
 	set_txt.call("lbl_waiting_host", "menu_waiting_host")
 	set_txt.call("m_btn_multi_face", "menu_dummi_face")
 	set_txt.call("m_btn_lan_host", "menu_lan_host")
+	set_txt.call("m_btn_lan_rejoin", "menu_lan_rejoin")
 	set_txt.call("m_btn_copy_ip", "menu_copy_ip")
 	set_txt.call("m_btn_lan_join", "menu_join")
 	set_txt.call("m_btn_multi_back", "menu_back")
@@ -2360,6 +2406,7 @@ func apply_localization() -> void:
 	set_txt.call("cred_lbl", "menu_credits_body")
 	set_txt.call("m_btn_cred_back", "menu_back")
 	set_txt.call("menu_exit", "menu_exit")
+	_update_release_button()
 	if ui.has("lan_info_lbl"):
 		var cur_ip: String = net._get_local_lan_ip() if net != null else "127.0.0.1"
 		if net != null and net.is_hotspot_network() and cur_ip == net.get_hotspot_host_ip():
@@ -2536,6 +2583,7 @@ func set_menu_view(view: String, fade: bool = true) -> void:
 			create_tween().tween_property(cur, "modulate:a", 1.0, 0.16)
 
 	var is_multi := (view == "multi")
+	_update_release_button()
 	var show_mods := (view == "multi" or view == "play")
 	if ui.has("menu_exit"):
 		(ui["menu_exit"] as Control).visible = (view == "main")
@@ -2688,8 +2736,11 @@ func update_admin_buttons_ui() -> void:
 
 func update_menu_players_list() -> void:
 	var is_client := (net != null and net.is_online() and not net.is_host)
+	var rejoin := ui.get("m_btn_lan_rejoin") as Button
+	if rejoin != null:
+		rejoin.visible = net != null and net.can_rejoin_lan()
 	if ui.has("btn_start_multi"):
-		(ui["btn_start_multi"] as Control).visible = not is_client
+		(ui["btn_start_multi"] as Control).visible = net != null and net.is_online() and net.is_host
 	if ui.has("lbl_waiting_host"):
 		(ui["lbl_waiting_host"] as Control).visible = is_client
 	var lbl := ui.get("menu_players") as Label

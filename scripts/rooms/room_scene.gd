@@ -11,6 +11,7 @@ const CEIL_H := 3.8
 const DOOR_W := 2.0
 const DOOR_H := 2.75
 const WALL_THICK := 0.22
+const LOCKER_STICKER := preload("res://assets/sprites/locker_sticker.webp")
 
 @export var room_type: String = "closet_room"
 @export var turn_type: int = 0 # 0=straight, -1=left, 1=right
@@ -45,6 +46,10 @@ var _dynamic_nodes: Array[Node] = []
 var _bound: bool = false
 
 
+var _darkroom_print: MeshInstance3D
+var _darkroom_development: Tween
+
+
 func _ready() -> void:
 	set_process(false)
 	set_physics_process(false)
@@ -55,6 +60,7 @@ func bind_scene_nodes(assets: RoomAssets) -> void:
 		return
 	_bound = true
 	assets.apply_materials_recursive(self)
+	_darkroom_print = get_node_or_null("DevelopingPrint") as MeshInstance3D
 
 	exit_anchor = get_node_or_null("ExitAnchor") as Node3D
 	if exit_anchor != null:
@@ -78,6 +84,8 @@ func bind_scene_nodes(assets: RoomAssets) -> void:
 			stack.append(ch)
 		if cur is OmniLight3D:
 			var om := cur as OmniLight3D
+			if om.has_meta("independent_light"):
+				continue
 			om.shadow_enabled = false
 			om.light_color = Color(0.91, 0.95, 1.0)
 			om.omni_attenuation = 1.08
@@ -200,8 +208,12 @@ func configure_room(
 	if door_plaque_label != null:
 		door_plaque_label.text = "A-%03d" % (index + 1)
 
+	var sticker_rng := RandomNumberGenerator.new()
+	sticker_rng.seed = rng.seed ^ 0x4D1027C9
 	for li in range(lockers.size()):
 		var ld: Dictionary = lockers[li]
+		if ld["kind"] == "locker" and sticker_rng.randi_range(1, 5000) == 1:
+			_add_locker_sticker(ld["node"] as Node3D)
 		if bool(ld.get("mine_destroyed", false)):
 			var cabinet := ld.get("node") as Node3D
 			cabinet.show()
@@ -270,12 +282,18 @@ func configure_room(
 			})
 
 
-const CONSUMABLES := ["adrenaline"]
+const CONSUMABLES := ["adrenaline", "terminal_cross", "forecast_phone"]
 
 
 func _maybe_spawn_loot(assets: RoomAssets, pos: Vector3, room_idx: int, rng: RandomNumberGenerator) -> void:
+	if room_idx >= 35:
+		var phone_rng := RandomNumberGenerator.new()
+		phone_rng.seed = rng.seed ^ hash(pos)
+		if phone_rng.randi_range(1, 100) <= 3:
+			_spawn_pickup_at(assets, pos, "forecast_phone", RoomsI18n.t("item_forecast_phone"))
+			return
 	if room_idx <= 20:
-		var early_battery_rooms: Array[int] = [2, 5, 8, 11, 14, 17, 20]
+		var early_battery_rooms: Array[int] = [1, 2, 5, 8, 11, 14, 17, 20]
 		if room_idx in early_battery_rooms or rng.randf() < 0.35:
 			_spawn_pickup_at(assets, pos, "battery", "Батарейка (+1)")
 			return
@@ -313,10 +331,20 @@ func _make_consumable(kind: String) -> StaticBody3D:
 	collider.shape = shape
 	collider.position.y = 0.09
 	pickup.add_child(collider)
-	var model := preload("res://assets/models/items/adrenaline_syringe.glb").instantiate() as Node3D
+	var model: Node3D
+	match kind:
+		"terminal_cross":
+			model = preload("res://scripts/systems/terminal_cross.gd").make_device()
+		"forecast_phone":
+			model = preload("res://assets/models/items/forecast_phone.glb").instantiate() as Node3D
+		_:
+			model = preload("res://assets/models/items/adrenaline_syringe.glb").instantiate() as Node3D
 	model.position = Vector3(0, 0.041, 0)
 	model.rotation.y = -0.22
 	model.scale = Vector3.ONE * 0.033
+	if kind == "forecast_phone":
+		model.scale = Vector3.ONE * 0.116
+		model.position.y = -0.07
 	pickup.add_child(model)
 	return pickup
 
@@ -353,6 +381,19 @@ func play_arrival_detail(player_position: Vector3, assets: RoomAssets, audio: Ro
 	)
 
 
+func develop_darkroom_print(player_position: Vector3) -> void:
+	if arrival_detail_played or _darkroom_print == null:
+		return
+	if player_position.distance_squared_to(_darkroom_print.global_position) > 5.76:
+		return
+	arrival_detail_played = true
+	var material := _darkroom_print.material_override as ShaderMaterial
+	_darkroom_development = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_darkroom_development.tween_method(func(amount: float) -> void:
+		material.set_shader_parameter("developed", amount)
+	, 0.0, 1.0, 3.2).set_delay(0.7)
+
+
 func set_lights_active(lit: bool, assets: RoomAssets) -> void:
 	var mat := assets.lamp_on_mat if lit else assets.lamp_off_mat
 	for m in lamp_meshes:
@@ -378,6 +419,25 @@ func set_culled_visible(vis: bool) -> void:
 			om.visible = vis and (not is_dark_room) and has_e
 
 
+func _add_locker_sticker(locker: Node3D) -> void:
+	# Cabinets against a wall have no space to find a sticker on the back.
+	var behind := to_local(locker.to_global(Vector3(0.23, 1.08, -1.05)))
+	if absf(behind.x) > HALF_W - WALL_THICK or absf(behind.z) > HALF_CELL - WALL_THICK:
+		return
+	var sticker := Sprite3D.new()
+	sticker.name = "LockerSticker"
+	sticker.texture = LOCKER_STICKER
+	sticker.pixel_size = 0.0016
+	sticker.shaded = true
+	sticker.double_sided = false
+	sticker.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	sticker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	locker.add_child(sticker)
+	sticker.position = Vector3(0.23, 1.08, -0.378)
+	sticker.rotation.y = PI
+	register_dynamic_node(sticker)
+
+
 func register_dynamic_node(n: Node) -> void:
 	_dynamic_nodes.append(n)
 
@@ -400,6 +460,11 @@ func disable_door_collision() -> void:
 
 func reset_for_pool(assets: RoomAssets) -> void:
 	_clear_dynamic_nodes()
+	if _darkroom_development != null:
+		_darkroom_development.kill()
+		_darkroom_development = null
+	if _darkroom_print != null:
+		(_darkroom_print.material_override as ShaderMaterial).set_shader_parameter("developed", 0.0)
 	door_opened = false
 	door_broken = false
 	arrival_detail_played = false

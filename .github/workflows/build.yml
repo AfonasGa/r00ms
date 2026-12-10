@@ -35,6 +35,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Stamp build number
+        run: awk -v build="$GITHUB_RUN_NUMBER" '1; /^\[application\]$/ { print "config/release_build=" build }' project.godot > project.stamped && mv project.stamped project.godot
+
       - name: Cache Godot Linux & Export Templates
         id: cache-godot-linux
         uses: actions/cache@v4
@@ -149,6 +152,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Stamp build number
+        run: awk -v build="$GITHUB_RUN_NUMBER" '1; /^\[application\]$/ { print "config/release_build=" build }' project.godot > project.stamped && mv project.stamped project.godot
+
       - name: Cache Godot macOS & Export Templates
         id: cache-godot-macos
         uses: actions/cache@v4
@@ -228,6 +234,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release r00ms v26.12.7 refresh'))
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp build number
+        run: awk -v build="$GITHUB_RUN_NUMBER" '1; /^\[application\]$/ { print "config/release_build=" build }' project.godot > project.stamped && mv project.stamped project.godot
       - name: Install Godot and templates
         run: |
           set -euo pipefail
@@ -283,3 +291,18 @@ jobs:
             release/r00ms-${{ env.RELEASE_TAG }}-linux-x86_64.zip
             release/r00ms.apk
             ${{ needs.build-ios.result == 'success' && 'release/r00ms-iOS-unsigned.ipa' || '' }}
+      - name: Generate update manifest
+        if: ${{ !contains(env.RELEASE_TAG, '-') }}
+        env:
+          IOS_RESULT: ${{ needs.build-ios.result }}
+        run: |
+          jq -n --arg version "${RELEASE_TAG#v}" --argjson build "$GITHUB_RUN_NUMBER" --arg ios "$IOS_RESULT" \
+            '{version: $version, build: $build, platforms: (["Windows", "Linux", "Android"] + (if $ios == "success" then ["iOS"] else [] end))}' \
+            > release/r00ms-update.json
+      - name: Publish update manifest
+        if: ${{ !contains(env.RELEASE_TAG, '-') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: release/r00ms-update.json
+          fail_on_unmatched_files: true

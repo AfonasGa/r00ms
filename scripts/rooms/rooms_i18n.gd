@@ -7,6 +7,10 @@ static var lang: String = "ru"
 
 const DICT: Dictionary = {
 	"adrenaline_overdose": {"ru": "Вечный сон", "en": "Eternal sleep"},
+	"item_transfer_offer": {"ru": "Тебе передают: %s", "en": "Offered: %s"},
+	"item_terminal_cross": {"ru": "Терминал-крест", "en": "Cross Terminal"},
+	"item_forecast_phone": {"ru": "Раскладушка", "en": "Flip phone"},
+	"phone_no_signal": {"ru": "НЕТ СИГНАЛА", "en": "NO SIGNAL"},
 	"item_adrenaline": {"ru": "Адреналин", "en": "Adrenaline"},
 	"adm_adrenaline": {"ru": "Выдать адреналин", "en": "Give adrenaline"},
 	"adm_medkit": {"ru": "Выдать аптечку", "en": "Give medkit"},
@@ -41,6 +45,7 @@ const DICT: Dictionary = {
 	"menu_invite_steam": {"ru": "Пригласить друзей из Steam", "en": "Invite Steam friends"},
 	"menu_waiting_host": {"ru": "Ожидание хоста...", "en": "Waiting for host..."},
 	"menu_lan_host": {"ru": "Создать игру по локальной сети", "en": "Host a LAN game"},
+	"menu_lan_rejoin": {"ru": "Подключиться снова", "en": "Reconnect"},
 	"menu_hotspot_connect": {"ru": "⚡ Режим модема: войти (%s)", "en": "⚡ Hotspot: Quick Join (%s)"},
 	"menu_hotspot_active": {"ru": "📱 Точка доступа активна (Хост: %s:%d)", "en": "📱 Hotspot active (Host: %s:%d)"},
 	"toast_hotspot_connecting": {"ru": "Подключение к точке доступа %s...", "en": "Connecting to hotspot %s..."},
@@ -212,6 +217,8 @@ const DICT: Dictionary = {
 	"toast_lan_joining": {"ru": "Подключение к %s:%d...", "en": "Connecting to %s:%d..."},
 	"toast_lan_bad_ip": {"ru": "Введите корректный IP (например 192.168.1.10)", "en": "Enter a valid IP address (e.g. 192.168.1.10)"},
 	"toast_lan_fail": {"ru": "Не удалось подключиться! Проверьте Wi-Fi и брандмауэр (UDP 27480).", "en": "Connection failed! Check Wi-Fi network and firewall (UDP 27480)."},
+	"toast_lan_lost": {"ru": "Связь с хостом потеряна.", "en": "Connection to the host was lost."},
+	"toast_incompatible_build": {"ru": "У вас разные версии игры. Обновитесь до одной версии.", "en": "Your game versions differ. Update to the same version."},
 	"toast_door20": {"ru": "Дверь A-020 заблокирована! Сзади нарастает рёв A-60... Прячьтесь в шкаф!", "en": "Door A-020 is locked! A-60 is roaring behind you... Hide in a cabinet!"},
 	"toast_power_flicker": {"ru": "Напряжение в сети нестабильно! Свет бешено искрит...", "en": "Power grid unstable! The lights are flickering wildly..."},
 	"toast_power_out": {"ru": "Электричество вырубилось! Дальше света больше не будет...", "en": "Power went out! There will be no lights ahead..."},

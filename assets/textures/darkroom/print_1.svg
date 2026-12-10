@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="288" viewBox="0 0 384 288">
+<defs><linearGradient id="wash" x1="0" x2="0.8" y2="1"><stop stop-color="#aa9b80"/><stop offset="1" stop-color="#302c28"/></linearGradient></defs>
+<path fill="#b9ac92" d="M0 0h384v288H0z"/><path fill="#292620" d="M14 14h356v244H14z"/>
+<path fill="url(#wash)" d="m14 14 356 0v244H14z"/><path fill="#413d36" d="m14 14 104 48v119L14 258z"/>
+<path fill="#524b3e" d="m370 14-104 48v119l104 77z"/><path fill="#2a2723" d="m14 258 104-77h148l104 77z"/>
+<path fill="#e1ceb0" d="m165 25 54 0 13 10h-80z"/>
+<path fill="#24201b" d="M162 86h60v102h-60z"/><path fill="#564b3e" d="M168 92h48v94h-48z"/>
+<path stroke="#b09a78" stroke-width="2" d="M198 77h-13"/>
+<path fill="#504636" d="m272 157 39 1 32 19-40 7z"/><path stroke="#272420" stroke-width="4" d="M279 162v30m61-17v40"/>
+<path stroke="#726452" stroke-width="1" opacity=".8" d="M14 251h356m-356-9h356m-356-11h356m-356-13h356"/>
+<text x="20" y="278" font-family="monospace" font-size="12" fill="#534638">A-074   /   2</text>
+</svg>

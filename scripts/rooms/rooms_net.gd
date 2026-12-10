@@ -13,16 +13,21 @@ signal state_received(peer_key: String, data: Dictionary)
 signal peer_disconnected(peer_key: String)
 signal invite_received(inviter_name: String, lobby_id: int)
 signal session_synced(seed_val: int, room_idx: int, start_room_idx: int)
+var session_rare_intro := false
+var _intro_recipients: Array[String] = []
 signal entity_event_received(msg: Dictionary)
 signal chat_received(peer_name: String, text: String)
 signal members_changed
 signal face_received(peer_key: String, png_bytes: PackedByteArray)
 signal lan_servers_updated(servers: Array)
+signal incompatible_build
+signal lan_connection_lost
 
 const SPACEWAR_APP_ID := 480
 const ENET_PORT := 27480
 const LAN_DISCOVERY_PORT := 27481
-const LOBBY_FILTER_TAG := "r00ms_spacewar_v1"
+const WORLD_REVISION := 3
+const LOBBY_FILTER_TAG := "r00ms_spacewar_v3"
 const FRIEND_FLAG_IMMEDIATE := 4
 
 var steam_loaded := false
@@ -36,9 +41,14 @@ var mode := "offline" # "offline" | "steam" | "enet"
 var run_seed := 0
 var run_room_idx := 0
 var run_start_room := 0
+var session_modifiers: Dictionary = {}
+var _session_started := false
+var _last_lan_address := ""
+var _last_lan_port := ENET_PORT
 
 var _steam: Object = null
 var _peer_steam_ids: Array[int] = []
+var _compatible_peers: Dictionary = {}
 var _found_lobbies: Array[Dictionary] = []
 var _friend_lobby_entries: Array[Dictionary] = []
 
@@ -63,7 +73,6 @@ var _callback_accum := 0.0
 var _local_state: Dictionary = {}
 var _pending_open_invite := false
 var _pending_startup_lobby := 0
-var _last_synced_lobby := 0
 var _last_synced_seed := 0
 
 # Rich presence (friend list shows "r00ms | A-003 | живых: 2/3")
@@ -80,8 +89,13 @@ var _voice_capture: AudioEffectCapture = null
 var _voice_mic: AudioStreamPlayer = null
 var _voice_pcm: PackedByteArray = PackedByteArray()
 var _voice_flush_accum := 0.0
-var _voice_streams: Dictionary = {}  # peer_key -> {gen, pl}
-const VOICE_FLUSH_SEC := 0.06
+var _voice_resample_phase := 0.0
+var _voice_resample_sum := 0.0
+var _voice_resample_count := 0
+var _voice_streams: Dictionary = {}  # peer_key -> AudioStreamPlayer
+const VOICE_SAMPLE_RATE := 16000
+const VOICE_PACKET_BYTES := 1200
+const VOICE_FLUSH_SEC := 0.03
 var _local_face_png: PackedByteArray = PackedByteArray()
 
 
@@ -251,6 +265,8 @@ func host_steam_lobby(seed_val: int, room_idx: int = 0) -> bool:
 
 
 func update_lobby_progress(seed_val: int, room_idx: int, start_room_idx: int = -1) -> void:
+	if seed_val != run_seed:
+		_intro_recipients.clear()
 	run_seed = seed_val
 	run_room_idx = room_idx
 	if start_room_idx >= 0:
@@ -260,7 +276,8 @@ func update_lobby_progress(seed_val: int, room_idx: int, start_room_idx: int = -
 	if is_host:
 		_steam.call("setLobbyData", current_lobby_id, "seed", str(run_seed))
 		_steam.call("setLobbyData", current_lobby_id, "room", str(run_room_idx))
-		_steam.call("setLobbyData", current_lobby_id, "start_room", str(run_start_room))
+		if _session_started:
+			_steam.call("setLobbyData", current_lobby_id, "session", JSON.stringify(_session_packet()))
 	_update_rich_presence()
 
 
@@ -378,7 +395,6 @@ func join_steam_lobby(lobby_id: int) -> bool:
 		return true
 	disconnect_session()
 	is_host = false
-	_last_synced_lobby = 0
 	mode = "steam"
 	_steam.call("joinLobby", lobby_id)
 	emit_signal("status_changed", "Подключение к Steam-лобби %d..." % lobby_id)
@@ -537,6 +553,8 @@ func join_enet(ip: String = "127.0.0.1", port: int = ENET_PORT) -> Error:
 	if err != OK:
 		emit_signal("status_changed", "ENet join error %s:%d (%d)" % [clean_ip, port, err])
 		return err
+	_last_lan_address = clean_ip
+	_last_lan_port = port
 	_enet = enet
 	multiplayer.multiplayer_peer = enet
 	_wire_enet_signals()
@@ -546,6 +564,15 @@ func join_enet(ip: String = "127.0.0.1", port: int = ENET_PORT) -> Error:
 	mode = "enet"
 	emit_signal("status_changed", RoomsI18n.t("toast_lan_joining", [clean_ip, port]))
 	return OK
+
+
+func can_rejoin_lan() -> bool:
+	return mode == "offline" and not _last_lan_address.is_empty()
+
+
+func rejoin_lan() -> void:
+	if can_rejoin_lan():
+		join_enet(_last_lan_address, _last_lan_port)
 
 
 func start_lan_discovery() -> void:
@@ -758,6 +785,8 @@ func _wire_enet_signals() -> void:
 		multiplayer.connected_to_server.connect(_on_enet_connected_to_server)
 	if not multiplayer.connection_failed.is_connected(_on_enet_connection_failed):
 		multiplayer.connection_failed.connect(_on_enet_connection_failed)
+	if not multiplayer.server_disconnected.is_connected(_on_enet_server_disconnected):
+		multiplayer.server_disconnected.connect(_on_enet_server_disconnected)
 
 
 func disconnect_session() -> void:
@@ -778,14 +807,18 @@ func disconnect_session() -> void:
 
 	_stop_lan_broadcaster()
 	_peer_steam_ids.clear()
+	_compatible_peers.clear()
 	_enet_connected_ids.clear()
 	_enet = null
 	_enet_connected_flag = false
 	_enet_join_timeout = 0.0
 	current_lobby_id = 0
 	is_host = false
-	_last_synced_lobby = 0
 	_last_synced_seed = 0
+	_session_started = false
+	_intro_recipients.clear()
+	session_rare_intro = false
+	session_modifiers.clear()
 	mode = "offline"
 	voice_talking = false
 	remote_names.clear()
@@ -833,19 +866,58 @@ func broadcast_locker_action(room_index: int, locker_index: int, entering: bool,
 		multiplayer.send_bytes(bytes, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE)
 
 
-func broadcast_session_sync(seed_val: int, room_idx: int, start_room_idx: int = -1) -> void:
+func broadcast_session_sync(seed_val: int, room_idx: int, start_room_idx: int = -1, rare_intro: bool = false) -> void:
+	if seed_val != run_seed or rare_intro:
+		_intro_recipients.clear()
+	if rare_intro and mode == "steam":
+		for peer_id in _peer_steam_ids:
+			_intro_recipients.append(str(peer_id))
 	run_seed = seed_val
 	run_room_idx = room_idx
 	if start_room_idx >= 0:
 		run_start_room = start_room_idx
 	if mode == "offline":
 		return
-	var msg := {"t": "sync", "seed": seed_val, "r": room_idx, "sr": run_start_room}
+	_session_started = true
+	var msg := _session_packet()
 	if mode == "steam":
+		if is_host and _steam != null and current_lobby_id > 0:
+			_steam.call("setLobbyData", current_lobby_id, "session", JSON.stringify(msg))
 		_steam_send_all(msg, 2)
 	elif mode == "enet" and multiplayer.has_multiplayer_peer():
+		if rare_intro:
+			msg["intro"] = true
 		var bytes := var_to_bytes(msg)
 		multiplayer.send_bytes(bytes, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE)
+
+
+func _session_packet() -> Dictionary:
+	return {"t": "sync", "seed": run_seed, "r": run_room_idx, "sr": run_start_room, "rev": WORLD_REVISION, "mods": session_modifiers, "intro_members": _intro_recipients}
+
+
+func _apply_session(packet: Dictionary) -> void:
+	var seed_val: Variant = packet.get("seed")
+	var room_val: Variant = packet.get("r")
+	var start_val: Variant = packet.get("sr")
+	if typeof(seed_val) not in [TYPE_INT, TYPE_FLOAT] or typeof(room_val) not in [TYPE_INT, TYPE_FLOAT] or typeof(start_val) not in [TYPE_INT, TYPE_FLOAT]:
+		return
+	var seed_num := int(seed_val)
+	var room_num := int(room_val)
+	var start_num := int(start_val)
+	if seed_num <= 0 or seed_num == _last_synced_seed or start_num < 0 or start_num % 50 != 0 or room_num < start_num or room_num > 300:
+		return
+	var mods: Variant = packet.get("mods")
+	session_modifiers.clear()
+	if mods is Dictionary:
+		session_modifiers = mods.duplicate()
+	_last_synced_seed = seed_num
+	_session_started = true
+	run_seed = seed_num
+	run_room_idx = room_num
+	run_start_room = start_num
+	var intro_members: Variant = packet.get("intro_members")
+	session_rare_intro = packet.get("intro") == true or (mode == "steam" and intro_members is Array and str(steam_id) in intro_members)
+	emit_signal("session_synced", seed_num, room_num, start_num)
 
 
 func broadcast_entity_event(payload: Dictionary, reliable: bool = true) -> void:
@@ -887,6 +959,7 @@ func _process(delta: float) -> void:
 			if not _local_state.is_empty():
 				var pkt := {
 					"t": "st",
+					"rev": WORLD_REVISION,
 					"p": _local_state.get("pos", [0.0, 0.0, 0.0]),
 					"y": float(_local_state.get("yaw", 0.0)),
 					"pt": float(_local_state.get("pitch", 0.0)),
@@ -898,8 +971,6 @@ func _process(delta: float) -> void:
 					"sp": bool(_local_state.get("sprint", false)),
 					"tool": int(_local_state.get("tool", 0)),
 					"gum": bool(_local_state.get("gum", false)),
-					"sd": run_seed if is_host else 0,
-					"sr": run_start_room if is_host else 0,
 					"r": int(_local_state.get("room", 0)),
 					"hp": int(_local_state.get("hp", 100)),
 					"insp": bool(_local_state.get("insp", false)),
@@ -921,8 +992,9 @@ func _steam_send_all(data: Dictionary, send_type: int, channel: int = 0) -> void
 	if _steam == null or _peer_steam_ids.is_empty():
 		return
 	var bytes := var_to_bytes(data)
+	var handshake: bool = data.get("t") in ["hi", "sync", "st"]
 	for pid in _peer_steam_ids:
-		if pid != steam_id and pid > 0:
+		if pid != steam_id and pid > 0 and (handshake or _compatible_peers.has("steam_%d" % pid)):
 			_steam.call("sendP2PPacket", pid, bytes, send_type, channel)
 
 
@@ -940,6 +1012,8 @@ func _poll_steam_packets() -> void:
 		var sender := int(d.get("remote_steam_id", 0))
 		if sender <= 0:
 			sender = int(d.get("steam_id_remote", 0))
+		if not _peer_steam_ids.has(sender):
+			continue
 		var raw_data: Variant = d.get("data", PackedByteArray())
 		if raw_data is PackedByteArray:
 			var parsed: Variant = bytes_to_var(raw_data as PackedByteArray)
@@ -972,72 +1046,79 @@ func _setup_voice() -> void:
 		mp.stream = AudioStreamMicrophone.new()
 		mp.bus = bus_name
 		mp.volume_db = 0.0 # Clean 0 dB so AudioEffectCapture gets full microphone amplitude
-		mp.autoplay = true
 		add_child(mp)
-		mp.play()
 		_voice_mic = mp
 
 
 func _vec2_to_pcm16(frames: PackedVector2Array) -> PackedByteArray:
+	var input_rate := maxf(AudioServer.get_mix_rate(), VOICE_SAMPLE_RATE)
 	var out := PackedByteArray()
-	out.resize(frames.size() * 4)
-	for i in range(frames.size()):
-		var f := frames[i]
-		var l := int(clampf(f.x, -1.0, 1.0) * 32767.0)
-		var r := int(clampf(f.y, -1.0, 1.0) * 32767.0)
-		out.encode_s16(i * 4, l)
-		out.encode_s16(i * 4 + 2, r)
+	out.resize(ceili(float(frames.size()) * VOICE_SAMPLE_RATE / input_rate) * 2)
+	var written := 0
+	for frame in frames:
+		_voice_resample_sum += (frame.x + frame.y) * 0.5
+		_voice_resample_count += 1
+		_voice_resample_phase += VOICE_SAMPLE_RATE
+		if _voice_resample_phase >= input_rate:
+			var sample := clampf(_voice_resample_sum / _voice_resample_count, -1.0, 1.0)
+			out.encode_s16(written, int(sample * 32767.0))
+			written += 2
+			_voice_resample_phase -= input_rate
+			_voice_resample_sum = 0.0
+			_voice_resample_count = 0
+	out.resize(written)
 	return out
 
 
 func _pcm16_to_vec2(pcm: PackedByteArray) -> PackedVector2Array:
-	var cnt := pcm.size() / 4
+	var cnt := pcm.size() / 2
 	var frames := PackedVector2Array()
 	frames.resize(cnt)
 	for i in range(cnt):
-		var l := float(pcm.decode_s16(i * 4)) / 32767.0
-		var r := float(pcm.decode_s16(i * 4 + 2)) / 32767.0
-		frames[i] = Vector2(l, r)
+		var sample := float(pcm.decode_s16(i * 2)) / 32768.0
+		frames[i] = Vector2(sample, sample)
 	return frames
 
 
 func _voice_playback(peer_key: String, pcm: PackedByteArray) -> void:
-	var frames := _pcm16_to_vec2(pcm)
-	if frames.is_empty():
+	if pcm.is_empty() or pcm.size() > VOICE_PACKET_BYTES or pcm.size() % 2 != 0:
 		return
-	var entry: Dictionary = _voice_streams.get(peer_key, {})
-	if entry.is_empty():
+	var player := _voice_streams.get(peer_key) as AudioStreamPlayer
+	if not is_instance_valid(player):
 		var gen := AudioStreamGenerator.new()
-		gen.mix_rate = int(AudioServer.get_mix_rate())
-		gen.stereo = true
-		gen.buffer_length = 0.5
-		var pl := AudioStreamPlayer.new()
-		pl.stream = gen
-		pl.volume_db = 6.0
-		pl.bus = "Master"
-		add_child(pl)
-		pl.play()
-		entry = {"gen": gen, "pl": pl}
-		_voice_streams[peer_key] = entry
-	var pl: AudioStreamPlayer = entry.get("pl")
-	if pl != null and is_instance_valid(pl):
-		if not pl.playing:
-			pl.play()
-		var playback = pl.get_stream_playback()
-		if playback is AudioStreamGeneratorPlayback:
-			var gen_pb := playback as AudioStreamGeneratorPlayback
-			var to_push: int = mini(frames.size(), gen_pb.get_frames_available())
-			if to_push > 0:
-				gen_pb.push_buffer(frames.slice(0, to_push))
+		gen.mix_rate = VOICE_SAMPLE_RATE
+		gen.buffer_length = 0.18
+		player = AudioStreamPlayer.new()
+		player.stream = gen
+		player.volume_db = 6.0
+		add_child(player)
+		_voice_streams[peer_key] = player
+	if not player.playing:
+		player.play()
+	var playback := player.get_stream_playback() as AudioStreamGeneratorPlayback
+	if playback == null:
+		return
+	var frames := _pcm16_to_vec2(pcm)
+	var to_push := mini(frames.size(), playback.get_frames_available())
+	if to_push > 0:
+		playback.push_buffer(frames.slice(0, to_push))
+
+
+func _stop_peer_voice(peer_key: String) -> void:
+	var player := _voice_streams.get(peer_key) as AudioStreamPlayer
+	if is_instance_valid(player):
+		player.stop()
+		player.queue_free()
+	_voice_streams.erase(peer_key)
 
 
 func _stop_voice_streams() -> void:
+	if is_instance_valid(_voice_mic):
+		_voice_mic.stop()
+	if _voice_capture != null:
+		_voice_capture.clear_buffer()
 	for key in _voice_streams.keys():
-		var entry: Dictionary = _voice_streams[key]
-		var pl: AudioStreamPlayer = entry.get("pl")
-		if pl != null and is_instance_valid(pl):
-			pl.queue_free()
-	_voice_streams.clear()
+		_stop_peer_voice(key)
 	_voice_pcm = PackedByteArray()
 	_voice_flush_accum = 0.0
 
@@ -1054,6 +1135,8 @@ func _poll_voice_packets() -> void:
 			break
 		var d: Dictionary = res
 		var sender := int(d.get("remote_steam_id", int(d.get("steam_id_remote", 0))))
+		if not _peer_steam_ids.has(sender):
+			continue
 		var raw: Variant = d.get("data", PackedByteArray())
 		if raw is PackedByteArray:
 			var parsed: Variant = bytes_to_var(raw as PackedByteArray)
@@ -1065,27 +1148,34 @@ func _process_voice(delta: float) -> void:
 	if _voice_capture == null or mode == "offline":
 		return
 	if voice_talking:
+		if not _voice_mic.playing:
+			_voice_capture.clear_buffer()
+			_voice_resample_phase = 0.0
+			_voice_resample_sum = 0.0
+			_voice_resample_count = 0
+			_voice_mic.play()
 		var avail := _voice_capture.get_frames_available()
 		if avail > 0:
 			_voice_pcm.append_array(_vec2_to_pcm16(_voice_capture.get_buffer(avail)))
 		_voice_flush_accum += delta
 		if _voice_flush_accum >= VOICE_FLUSH_SEC and _voice_pcm.size() > 0:
-			_voice_flush_accum = 0.0
-			var pkt := {"t": "v", "d": _voice_pcm.duplicate()}
-			_voice_pcm = PackedByteArray()
-			if mode == "steam":
-				_steam_send_all(pkt, 0, 1)
-			elif mode == "enet" and multiplayer.has_multiplayer_peer():
-				var bytes := var_to_bytes(pkt)
-				if is_host:
-					multiplayer.send_bytes(bytes, 0, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED)
-				else:
-					multiplayer.send_bytes(bytes, 1, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED)
-	else:
-		if _voice_capture != null and _voice_capture.get_frames_available() > 0:
-			_voice_capture.clear_buffer()
-		_voice_pcm = PackedByteArray()
-		_voice_flush_accum = 0.0
+			_flush_voice()
+	elif _voice_mic.playing:
+		_voice_mic.stop()
+		_voice_capture.clear_buffer()
+		_flush_voice()
+
+
+func _flush_voice() -> void:
+	_voice_flush_accum = 0.0
+	for start in range(0, _voice_pcm.size(), VOICE_PACKET_BYTES):
+		var chunk := _voice_pcm.slice(start, start + VOICE_PACKET_BYTES)
+		var pkt := {"t": "v", "d": chunk}
+		if mode == "steam":
+			_steam_send_all(pkt, 0, 1)
+		elif mode == "enet" and multiplayer.has_multiplayer_peer():
+			multiplayer.send_bytes(var_to_bytes(pkt), 0, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED)
+	_voice_pcm = PackedByteArray()
 
 
 func is_peer_host(peer_key: String) -> bool:
@@ -1099,19 +1189,24 @@ func is_peer_host(peer_key: String) -> bool:
 
 func _handle_packet(peer_key: String, msg: Dictionary) -> void:
 	var mtype := String(msg.get("t", ""))
+	if mtype in ["hi", "sync", "st"]:
+		if msg.get("rev") != WORLD_REVISION:
+			if not is_host and is_peer_host(peer_key):
+				_reject_incompatible_host.call_deferred()
+			elif is_host and mode == "enet" and peer_key.begins_with("enet_"):
+				var peer_id := int(peer_key.substr(5))
+				if peer_id in _enet_connected_ids:
+					_enet.disconnect_peer.call_deferred(peer_id)
+			return
+		_compatible_peers[peer_key] = true
+	elif not _compatible_peers.has(peer_key):
+		return
 	if mtype == "st":
 		var who := String(msg.get("n", ""))
 		if not who.is_empty() and String(remote_names.get(peer_key, "")) != who:
 			remote_names[peer_key] = who
 			emit_signal("members_changed")
 		remote_dead[peer_key] = bool(msg.get("d", false))
-		if not is_host and is_peer_host(peer_key):
-			var host_seed := int(msg.get("sd", 0))
-			var host_room := int(msg.get("r", 0))
-			var host_sr := int(msg.get("sr", 0))
-			if host_seed > 0 and host_seed != _last_synced_seed:
-				_last_synced_seed = host_seed
-				emit_signal("session_synced", host_seed, host_room, host_sr)
 		emit_signal("state_received", peer_key, msg)
 	elif mtype == "chat":
 		emit_signal("chat_received", String(msg.get("n", "?")), String(msg.get("m", "")))
@@ -1126,18 +1221,13 @@ func _handle_packet(peer_key: String, msg: Dictionary) -> void:
 		emit_signal("locker_action_received", peer_key, int(msg.get("r", -1)), int(msg.get("l", -1)), bool(msg.get("e", false)), bool(msg.get("f", false)))
 	elif mtype == "sync":
 		if not is_host and is_peer_host(peer_key):
-			var s_val := int(msg.get("seed", 0))
-			var r_val := int(msg.get("r", 0))
-			var sr_val := int(msg.get("sr", 0))
-			if s_val > 0:
-				_last_synced_seed = s_val
-				emit_signal("session_synced", s_val, r_val, sr_val)
+			_apply_session(msg)
 	elif mtype == "hi":
 		var hi_name := String(msg.get("n", ""))
 		if not hi_name.is_empty() and String(remote_names.get(peer_key, "")) != hi_name:
 			remote_names[peer_key] = hi_name
 			emit_signal("members_changed")
-		if is_host and run_seed > 0:
+		if is_host and _session_started and run_seed > 0:
 			broadcast_session_sync(run_seed, run_room_idx)
 		if not _local_face_png.is_empty():
 			broadcast_face(_local_face_png)
@@ -1188,14 +1278,22 @@ func _try_emit_lobby_sync(lobby_id: int) -> void:
 	var seed_str := String(_steam.call("getLobbyData", lobby_id, "seed"))
 	if seed_str.is_empty() or not seed_str.is_valid_int():
 		return
-	var seed_v := int(seed_str)
-	if seed_v <= 0 or (_last_synced_lobby == lobby_id and _last_synced_seed == seed_v):
+	if String(_steam.call("getLobbyData", lobby_id, "r00ms_tag")) != LOBBY_FILTER_TAG:
+		_reject_incompatible_host.call_deferred()
 		return
-	var room_str := String(_steam.call("getLobbyData", lobby_id, "room"))
-	var room_v := int(room_str) if room_str.is_valid_int() else 0
-	_last_synced_lobby = lobby_id
-	_last_synced_seed = seed_v
-	emit_signal("session_synced", seed_v, room_v)
+	var snapshot := String(_steam.call("getLobbyData", lobby_id, "session"))
+	if snapshot.is_empty():
+		return
+	var session: Variant = JSON.parse_string(snapshot)
+	if session is Dictionary:
+		_apply_session(session)
+
+
+func _reject_incompatible_host() -> void:
+	if mode == "offline" or is_host:
+		return
+	disconnect_session()
+	incompatible_build.emit()
 
 
 func _on_steam_lobby_created(connect_code: int, lobby_id: int) -> void:
@@ -1231,7 +1329,7 @@ func _on_steam_lobby_joined(lobby_id: int, _perm: int, _locked: bool, response: 
 	_refresh_steam_lobby_members()
 	_update_rich_presence()
 	_steam.call("requestLobbyData", lobby_id)
-	_steam_send_all({"t": "hi", "n": persona_name}, 2)
+	_steam_send_all({"t": "hi", "n": persona_name, "rev": WORLD_REVISION}, 2)
 	if not _local_face_png.is_empty():
 		broadcast_face(_local_face_png)
 	emit_signal("status_changed", get_summary_status())
@@ -1260,8 +1358,8 @@ func _on_steam_lobby_chat_update(lobby_id: int, _changed_id: int, _making_change
 		var owner_id := int(_steam.call("getLobbyOwner", lobby_id))
 		is_host = (owner_id == steam_id)
 		_refresh_steam_lobby_members()
-		_steam_send_all({"t": "hi", "n": persona_name}, 2)
-		if is_host and run_seed > 0:
+		_steam_send_all({"t": "hi", "n": persona_name, "rev": WORLD_REVISION}, 2)
+		if is_host and _session_started and run_seed > 0:
 			broadcast_session_sync(run_seed, run_room_idx)
 		emit_signal("status_changed", get_summary_status())
 
@@ -1296,6 +1394,8 @@ func _refresh_steam_lobby_members() -> void:
 			_steam.call("acceptP2PSessionWithUser", mid)
 	for old_id in prev:
 		if not _peer_steam_ids.has(old_id):
+			_compatible_peers.erase("steam_%d" % old_id)
+			_stop_peer_voice("steam_%d" % old_id)
 			remote_names.erase("steam_%d" % old_id)
 			remote_dead.erase("steam_%d" % old_id)
 			emit_signal("peer_disconnected", "steam_%d" % old_id)
@@ -1316,7 +1416,7 @@ func _on_steam_lobby_match_list(lobbies: Array) -> void:
 
 
 func _on_steam_p2p_session_request(remote_id: int) -> void:
-	if _steam != null:
+	if _steam != null and _peer_steam_ids.has(remote_id):
 		_steam.call("acceptP2PSessionWithUser", remote_id)
 
 
@@ -1325,7 +1425,7 @@ func _on_steam_p2p_connect_fail(remote_id: int, _reason: int) -> void:
 	if _steam != null and _peer_steam_ids.has(remote_id):
 		_steam.call("closeP2PSessionWithUser", remote_id)
 		_steam.call("acceptP2PSessionWithUser", remote_id)
-		var bytes := var_to_bytes({"t": "hi", "n": persona_name})
+		var bytes := var_to_bytes({"t": "hi", "n": persona_name, "rev": WORLD_REVISION})
 		_steam.call("sendP2PPacket", remote_id, bytes, 2, 0)
 
 
@@ -1351,7 +1451,9 @@ func _on_enet_peer_connected(id: int) -> void:
 	var sm := multiplayer as SceneMultiplayer
 	if sm != null and not sm.peer_packet.is_connected(_on_enet_packet_received):
 		sm.peer_packet.connect(_on_enet_packet_received)
-	if is_host and run_seed > 0:
+	if multiplayer.has_multiplayer_peer():
+		multiplayer.send_bytes(var_to_bytes({"t": "hi", "n": persona_name, "rev": WORLD_REVISION}), id, MultiplayerPeer.TRANSFER_MODE_RELIABLE)
+	if is_host and _session_started and run_seed > 0:
 		broadcast_session_sync(run_seed, run_room_idx)
 	emit_signal("status_changed", get_summary_status())
 	emit_signal("members_changed")
@@ -1359,6 +1461,8 @@ func _on_enet_peer_connected(id: int) -> void:
 
 func _on_enet_peer_disconnected(id: int) -> void:
 	_enet_connected_ids.erase(id)
+	_compatible_peers.erase("enet_%d" % id)
+	_stop_peer_voice("enet_%d" % id)
 	remote_names.erase("enet_%d" % id)
 	remote_dead.erase("enet_%d" % id)
 	emit_signal("peer_disconnected", "enet_%d" % id)
@@ -1373,7 +1477,7 @@ func _on_enet_connected_to_server() -> void:
 	if sm != null and not sm.peer_packet.is_connected(_on_enet_packet_received):
 		sm.peer_packet.connect(_on_enet_packet_received)
 	if multiplayer.has_multiplayer_peer():
-		multiplayer.send_bytes(var_to_bytes({"t": "hi", "n": persona_name}), 1, MultiplayerPeer.TRANSFER_MODE_RELIABLE)
+		multiplayer.send_bytes(var_to_bytes({"t": "hi", "n": persona_name, "rev": WORLD_REVISION}), 1, MultiplayerPeer.TRANSFER_MODE_RELIABLE)
 		if not _local_face_png.is_empty():
 			broadcast_face(_local_face_png)
 	emit_signal("status_changed", get_summary_status())
@@ -1382,6 +1486,12 @@ func _on_enet_connected_to_server() -> void:
 func _on_enet_connection_failed() -> void:
 	disconnect_session()
 	emit_signal("status_changed", RoomsI18n.t("toast_lan_fail"))
+
+
+func _on_enet_server_disconnected() -> void:
+	if mode == "enet" and not is_host:
+		disconnect_session()
+		lan_connection_lost.emit()
 
 
 ## Returns the LAN IP of this device (PC, Android wlan0/ap0, iOS en0/bridge100), prioritizing Wi-Fi/Ethernet/Hotspot IPv4.
@@ -1440,13 +1550,5 @@ func _get_local_lan_ip() -> String:
 func _on_enet_packet_received(id: int, packet: PackedByteArray) -> void:
 	var parsed: Variant = bytes_to_var(packet)
 	if parsed is Dictionary:
-		var d: Dictionary = parsed as Dictionary
-		_handle_packet("enet_%d" % id, d)
-		# Server-relay: broadcast client packets to other peers
-		if is_host and multiplayer.has_multiplayer_peer():
-			var mtype := String(d.get("t", ""))
-			if mtype in ["v", "chat", "st", "lock", "door", "face", "ev"]:
-				var tmode := MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED if mtype in ["v", "st"] else MultiplayerPeer.TRANSFER_MODE_RELIABLE
-				for p_id in multiplayer.get_peers():
-					if p_id != id:
-						multiplayer.send_bytes(packet, p_id, tmode)
+		# SceneMultiplayer already relays broadcasts with the original sender ID.
+		_handle_packet("enet_%d" % id, parsed)

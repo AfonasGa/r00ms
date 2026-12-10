@@ -1,0 +1,148 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/rooms/room_variants/straight_shell.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/props/locker.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/props/shelf_rack.tscn" id="3"]
+
+[sub_resource type="StandardMaterial3D" id="Metal"]
+albedo_color = Color(0.34, 0.38, 0.39, 1)
+metallic = 0.38
+roughness = 0.62
+
+[sub_resource type="StandardMaterial3D" id="Gate"]
+albedo_color = Color(0.07, 0.085, 0.09, 1)
+metallic = 0.48
+roughness = 0.79
+
+[sub_resource type="StandardMaterial3D" id="Deck"]
+albedo_color = Color(0.18, 0.21, 0.22, 1)
+metallic = 0.48
+roughness = 0.86
+
+[sub_resource type="StandardMaterial3D" id="Amber"]
+albedo_color = Color(0.78, 0.52, 0.16, 1)
+roughness = 0.81
+
+[sub_resource type="StandardMaterial3D" id="Indicator"]
+albedo_color = Color(0.32, 0.075, 0.022, 1)
+emission_enabled = true
+emission = Color(0.72, 0.14, 0.03, 1)
+emission_energy_multiplier = 0.38
+
+[sub_resource type="BoxMesh" id="DeckMesh"]
+material = SubResource("Deck")
+size = Vector3(7.5, 0.032, 3.65)
+
+[sub_resource type="BoxShape3D" id="DeckShape"]
+size = Vector3(7.5, 0.032, 3.65)
+
+[sub_resource type="BoxMesh" id="DoorBack"]
+material = SubResource("Gate")
+size = Vector3(0.25, 2.85, 3.35)
+
+[sub_resource type="BoxShape3D" id="LiftShape"]
+size = Vector3(0.30, 2.85, 3.35)
+
+[sub_resource type="BoxMesh" id="Bar"]
+material = SubResource("Metal")
+size = Vector3(0.06, 2.56, 0.07)
+
+[sub_resource type="BoxMesh" id="Sill"]
+material = SubResource("Amber")
+size = Vector3(0.09, 0.12, 3.24)
+
+[sub_resource type="BoxMesh" id="Trace"]
+material = SubResource("Amber")
+size = Vector3(7.5, 0.004, 0.06)
+
+[sub_resource type="BoxMesh" id="Beacon"]
+material = SubResource("Indicator")
+size = Vector3(0.08, 0.13, 0.26)
+
+[node name="FreightLift" instance=ExtResource("1")]
+room_type = "freight_lift"
+
+[node name="LoadingDeck" type="StaticBody3D" parent="."]
+position = Vector3(0, 0.002, 0)
+metadata/floor_surface = "metal"
+
+[node name="Mesh" type="MeshInstance3D" parent="LoadingDeck"]
+mesh = SubResource("DeckMesh")
+
+[node name="Collision" type="CollisionShape3D" parent="LoadingDeck"]
+shape = SubResource("DeckShape")
+
+[node name="StripeNear" type="MeshInstance3D" parent="LoadingDeck"]
+position = Vector3(0, 0.018, 1.77)
+mesh = SubResource("Trace")
+
+[node name="StripeFar" type="MeshInstance3D" parent="LoadingDeck"]
+position = Vector3(0, 0.018, -1.77)
+mesh = SubResource("Trace")
+
+[node name="Lift" type="StaticBody3D" parent="."]
+position = Vector3(3.96, 1.43, 0)
+
+[node name="Door" type="MeshInstance3D" parent="Lift"]
+position = Vector3(0.11, 0, 0)
+mesh = SubResource("DoorBack")
+
+[node name="Collision" type="CollisionShape3D" parent="Lift"]
+shape = SubResource("LiftShape")
+
+[node name="UpperSill" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.02, 1.30, 0)
+mesh = SubResource("Sill")
+
+[node name="LowerSill" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.02, -1.31, 0)
+mesh = SubResource("Sill")
+
+[node name="Grille0" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, -1.28)
+mesh = SubResource("Bar")
+
+[node name="Grille1" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, -0.96)
+mesh = SubResource("Bar")
+
+[node name="Grille2" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, -0.64)
+mesh = SubResource("Bar")
+
+[node name="Grille3" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, -0.32)
+mesh = SubResource("Bar")
+
+[node name="Grille4" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, 0.00)
+mesh = SubResource("Bar")
+
+[node name="Grille5" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, 0.32)
+mesh = SubResource("Bar")
+
+[node name="Grille6" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, 0.64)
+mesh = SubResource("Bar")
+
+[node name="Grille7" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, 0.96)
+mesh = SubResource("Bar")
+
+[node name="Grille8" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.07, 0, 1.28)
+mesh = SubResource("Bar")
+
+[node name="Indicator" type="MeshInstance3D" parent="Lift"]
+position = Vector3(-0.05, 1.55, 0)
+mesh = SubResource("Beacon")
+
+[node name="Locker" parent="." instance=ExtResource("2")]
+position = Vector3(-3.72, 0, 2.8)
+rotation = Vector3(0, 1.5707963, 0)
+metadata/hiding_kind = "locker"
+
+[node name="Shelf" parent="." instance=ExtResource("3")]
+position = Vector3(-3.66, 0, -2.05)
+rotation = Vector3(0, 1.5707963, 0)

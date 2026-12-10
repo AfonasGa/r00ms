@@ -5,7 +5,17 @@ extends Node3D
 ## Delegates rooms, player, interaction, entities, avatars, settings, admin, and UI
 ## to dedicated modular child component nodes under $Systems.
 
-enum State { PLAYING, PAUSED, DEAD, VICTORY, SPECTATING, MENU }
+enum State { PLAYING, PAUSED, DEAD, VICTORY, SPECTATING, MENU, RUN_INTRO }
+const RareRunIntro := preload("res://scripts/rooms/rare_run_intro.gd")
+var _run_intro_layer: CanvasLayer
+var _run_start_pending := false
+
+const TERMINAL := preload("res://scripts/systems/terminal_cross.gd")
+const FORECAST_PHONE := preload("res://scripts/systems/forecast_phone.gd")
+var forecast_phone := FORECAST_PHONE.new()
+var terminal := TERMINAL.new()
+var item_transfer := preload("res://scripts/systems/item_transfer.gd").new()
+var _inventory_touch := -1
 
 const LockerMine := preload("res://scripts/systems/locker_mine.gd")
 const MineSurvival := preload("res://scripts/systems/mine_survival.gd")
@@ -40,7 +50,6 @@ var state: State = State.MENU
 var hp := 100
 var run_time := 0.0
 var _last_client_run_seed := 0
-var _spectator_only_seed := 0
 var _inside_observation_post := false
 var victory_reached := false
 var checkpoint_room := 0
@@ -117,6 +126,12 @@ func _ready() -> void:
 	ui_mgr.refresh_render_buttons()
 	refresh_mobile_mode()
 
+	add_child(terminal)
+	terminal.setup(self)
+	add_child(forecast_phone)
+	forecast_phone.setup(self)
+	add_child(item_transfer)
+	item_transfer.game = self
 	reset_run(-1)
 	set_state(State.MENU)
 	ui_mgr.show_main_menu(true)
@@ -131,8 +146,23 @@ func _connect_net_signals() -> void:
 		var lbl := ui_mgr.get_node_ref("net_status") as Label
 		if lbl != null:
 			lbl.text = txt
+		if state == State.MENU:
+			(ui_mgr.get_node_ref("menu_status") as Label).text = txt
+			ui_mgr.update_menu_players_list()
+	)
+	net.lan_connection_lost.connect(func() -> void:
+		set_state(State.MENU)
+		ui_mgr.set_menu_view("multi")
+		(ui_mgr.get_node_ref("menu_status") as Label).text = RoomsI18n.t("toast_lan_lost")
 	)
 	net.state_received.connect(avatar_mgr.on_remote_state)
+	net.incompatible_build.connect(func() -> void:
+		var message := RoomsI18n.t("toast_incompatible_build")
+		var status := ui_mgr.get_node_ref("menu_status" if state == State.MENU else "net_status") as Label
+		if status != null:
+			status.text = message
+		ui_mgr.show_toast(message, 5.0)
+	)
 	net.face_received.connect(avatar_mgr.on_remote_face)
 	net.door_opened_remote.connect(_on_remote_door_opened)
 	net.locker_action_received.connect(avatar_mgr.on_remote_locker_action)
@@ -158,7 +188,10 @@ func _connect_net_signals() -> void:
 	)
 
 
-func reset_run(forced_seed: int = -1, start_room: int = -1) -> void:
+func reset_run(forced_seed: int = -1, start_room: int = -1, enter_playing: bool = true, publish_progress: bool = true) -> void:
+	terminal.reset()
+	forecast_phone.reset()
+	item_transfer.reset()
 	_clear_mine_survival()
 	_clear_locker_mine()
 	_next_mine_room = MINE_FIRST_ROOM
@@ -222,15 +255,24 @@ func reset_run(forced_seed: int = -1, start_room: int = -1) -> void:
 		sb.visible = false
 	_reset_touch_state()
 
-	net.update_lobby_progress(room_mgr.world_seed, actual_start, actual_start)
-	if net.is_online() and net.is_host and forced_seed <= 0:
+	if net.is_host:
+		net.session_modifiers = active_modifiers.duplicate()
+	if publish_progress:
+		net.update_lobby_progress(room_mgr.world_seed, actual_start, actual_start)
+	if enter_playing and net.is_online() and net.is_host and forced_seed <= 0:
 		net.broadcast_session_sync(room_mgr.world_seed, actual_start, actual_start)
-		net.broadcast_entity_event({"k": "mods_update", "mods": active_modifiers}, true)
 
-	set_state(State.PLAYING)
+	if enter_playing:
+		set_state(State.PLAYING)
 
 
 func set_state(new_state: int) -> void:
+	if new_state not in [State.PLAYING, State.PAUSED]:
+		forecast_phone.reset()
+	if new_state != State.RUN_INTRO and is_instance_valid(_run_intro_layer):
+		_run_intro_layer.hide()
+		_run_intro_layer.queue_free()
+		_run_intro_layer = null
 	state = new_state as State
 	if state == State.PLAYING:
 		net.stop_lan_discovery()
@@ -246,7 +288,7 @@ func set_state(new_state: int) -> void:
 
 	var chat_box := ui_mgr.get_node_ref("chat_box")
 	if chat_box != null:
-		var chat_online := net.is_online() and state != State.MENU
+		var chat_online := net.is_online() and state not in [State.MENU, State.RUN_INTRO]
 		chat_box.visible = chat_online
 		if not chat_online and ui_mgr.chat_open:
 			ui_mgr.chat_toggle(false)
@@ -336,12 +378,38 @@ func exit_to_main_menu() -> void:
 
 
 func can_restart_run() -> bool:
-	return not net.is_online() or net.is_host
+	return not net.is_online() or (net.is_host and not avatar_mgr.has_alive_remote_players())
 
 
 func restart_from_checkpoint() -> void:
 	if can_restart_run() and state in [State.DEAD, State.SPECTATING]:
-		reset_run(-1, checkpoint_room)
+		_begin_new_run(checkpoint_room)
+
+
+func _roll_run_intro() -> bool:
+	return randi_range(0, 99) == 0
+
+
+func _begin_new_run(start_room: int) -> void:
+	var show_intro := _roll_run_intro()
+	reset_run(-1, start_room, false, false)
+	if net.is_online() and net.is_host:
+		net.broadcast_session_sync(room_mgr.world_seed, checkpoint_room, checkpoint_room, show_intro)
+	net.update_lobby_progress(room_mgr.world_seed, checkpoint_room, checkpoint_room)
+	_enter_new_run(show_intro)
+
+
+func _enter_new_run(show_intro: bool) -> void:
+	if not show_intro:
+		set_state(State.PLAYING)
+		return
+	set_state(State.RUN_INTRO)
+	_run_intro_layer = CanvasLayer.new()
+	_run_intro_layer.layer = 100
+	add_child(_run_intro_layer)
+	var intro := RareRunIntro.new()
+	_run_intro_layer.add_child(intro)
+	intro.finished.connect(func() -> void: set_state(State.PLAYING))
 
 
 func set_selected_checkpoint(room_num: int) -> void:
@@ -351,7 +419,7 @@ func set_selected_checkpoint(room_num: int) -> void:
 	checkpoint_room = room_num
 	settings_mgr.save_settings()
 	if state == State.MENU:
-		reset_run(-1, room_num)
+		reset_run(-1, room_num, false)
 
 
 func can_use_admin() -> bool:
@@ -372,6 +440,7 @@ func toggle_modifier(m_key: String, _m_name: String) -> void:
 		admin_ctrl.reset_all(player_col)
 		ui_mgr.update_admin_buttons_ui()
 	if net.is_online() and net.is_host:
+		net.session_modifiers = active_modifiers.duplicate()
 		net.broadcast_entity_event({"k": "mods_update", "mods": active_modifiers})
 	ui_mgr.show_toast("%s: %s" % [RoomsI18n.t("mod_" + m_key), RoomsI18n.t("enabled" if not cur_v else "disabled")], 1.8)
 
@@ -392,27 +461,17 @@ func menu_steam_invite() -> void:
 
 
 func menu_start_multiplayer() -> void:
-	if net.is_online():
-		if not net.is_host:
-			ui_mgr.show_toast(RoomsI18n.t("toast_host_start_only"), 2.0)
-			return
-		var start_r := settings_mgr.selected_start_room
-		if room_mgr.highest_opened != start_r:
-			reset_run(-1, start_r)
-		net.broadcast_entity_event({
-			"k": "start_game",
-			"seed": room_mgr.world_seed,
-			"start_room": start_r,
-			"mods": active_modifiers,
-		}, true)
+	if not net.is_online() or not net.is_host:
+		return
 	menu_begin_game(true, "")
 
 
 func menu_begin_game(is_multi: bool = false, mode: String = "") -> void:
+	if state != State.MENU or _run_start_pending:
+		return
+	_run_start_pending = true
 	if not is_multi and net.is_online():
 		net.disconnect_session()
-		reset_run(-1, settings_mgr.selected_start_room)
-		return
 	if not bool(active_modifiers.get("admin_panel", false)):
 		admin_ctrl.reset_all(player_col)
 		ui_mgr.update_admin_buttons_ui()
@@ -423,15 +482,19 @@ func menu_begin_game(is_multi: bool = false, mode: String = "") -> void:
 	if bool(active_modifiers.get("lights_out", false)):
 		room_mgr.trigger_power_outage(audio)
 	var menu := ui_mgr.get_node_ref("main_menu")
+	var begin := func() -> void:
+		_run_start_pending = false
+		if state == State.MENU and (not is_multi or (net.is_online() and net.is_host)):
+			_begin_new_run(settings_mgr.selected_start_room)
 	if menu == null or not menu.visible:
-		set_state(State.PLAYING)
+		begin.call()
 		return
 	var tw := create_tween()
 	tw.tween_property(menu, "modulate:a", 0.0, 0.25)
 	tw.tween_callback(func() -> void:
 		menu.visible = false
 		menu.modulate.a = 1.0
-		set_state(State.PLAYING)
+		begin.call()
 	)
 
 
@@ -457,7 +520,7 @@ func debug_replace_next_room(room_type: String) -> bool:
 	return changed
 
 
-func open_room_door(r_idx: int, slam: bool = false, from_remote: bool = false) -> void:
+func open_room_door(r_idx: int, slam: bool = false, from_remote: bool = false, replaying_progress: bool = false) -> void:
 	var r: RoomScene = room_mgr.room_by_idx.get(r_idx) as RoomScene
 	if r == null or r.door_opened:
 		return
@@ -476,30 +539,39 @@ func open_room_door(r_idx: int, slam: bool = false, from_remote: bool = false) -
 		is_slam = player_body.velocity.dot(approach.normalized()) > 4.4
 	r.door_opened = true
 	r.disable_door_collision()
-	room_mgr.opening_doors.append({"pivot": r.door_pivot, "progress": 0.0, "slam": is_slam})
+	if replaying_progress:
+		if is_instance_valid(r.door_pivot):
+			r.door_pivot.rotation.y = -PI * 0.56
+	else:
+		room_mgr.opening_doors.append({"pivot": r.door_pivot, "progress": 0.0, "slam": is_slam})
+		audio.play_room_door(r.exit_pos + Vector3.UP, is_slam)
 	if not from_remote and not player_ctrl.is_hiding:
 		player_ctrl.door_hand_timer = 0.25
 		player_ctrl.door_hand_slam = is_slam
 		if is_slam:
 			player_ctrl.shake_amount = maxf(player_ctrl.shake_amount, 0.016)
-	audio.play_room_door(r.exit_pos + Vector3.UP, is_slam)
 	if not from_remote and net.is_online():
 		net.broadcast_door_opened(r_idx, is_slam)
-	advance_door_progress(r_idx, not from_remote)
+	advance_door_progress(r_idx, not from_remote, replaying_progress)
 
 
-func advance_door_progress(r_idx: int, allow_spawn: bool) -> void:
+func advance_door_progress(r_idx: int, allow_spawn: bool, replaying_progress: bool = false) -> void:
 	var opened_num := r_idx + 1
 	if opened_num > room_mgr.highest_opened:
 		room_mgr.highest_opened = opened_num
 		room_mgr.current_room_idx = opened_num
 		net.update_lobby_progress(room_mgr.world_seed, opened_num)
 		if opened_num >= 50 and not room_mgr.power_out and not room_mgr.door50_flicker_active:
-			room_mgr.door50_flicker_active = true
-			room_mgr.door50_flicker_t = 3.0
+			if replaying_progress:
+				room_mgr.trigger_power_outage(null, false)
+			else:
+				room_mgr.door50_flicker_active = true
+				room_mgr.door50_flicker_t = 3.0
 		if bool(active_modifiers.get("make_haste", false)):
 			haste_timer = maxf(haste_timer, 60.0)
 		room_mgr.ensure_ahead_rooms(settings_mgr.render_quality, bool(active_modifiers.get("make_haste", false)), settings_mgr.room_vis_radius)
+		if replaying_progress:
+			return
 
 		if opened_num == 19:
 			entity_dir.a60_door20_trigger_timer = 5.0
@@ -764,6 +836,8 @@ func damage_player(amount: int, cause: String, flash_col: Color, extra_ctx: Dict
 
 
 func handle_a120_damage_and_warp(rebounded: bool) -> bool:
+	if terminal.intercept("A-120"):
+		return false
 	if admin_ctrl.god_mode and admin_ctrl.is_active(active_modifiers, net):
 		hp = 100
 		return false
@@ -981,6 +1055,8 @@ func trigger_death(cause: String, _tip: String = "", extra_ctx: Dictionary = {})
 			a_mat.set_shader_parameter("blind_burn", 0.05)
 	elif iris != null and imat != null:
 		iris.visible = true
+		imat.set_shader_parameter("style", _entity_death_style(cause))
+		imat.set_shader_parameter("elapsed", 0.0)
 		imat.set_shader_parameter("red_amt", 0.92)
 		imat.set_shader_parameter("shrink_amt", 0.0)
 
@@ -1131,6 +1207,7 @@ func cycle_render_quality() -> void:
 	ui_mgr.set_cinema_fx_enabled(fx_on)
 	room_mgr.update_room_visibility(settings_mgr.room_vis_radius)
 	ui_mgr.refresh_render_buttons()
+	ui_mgr.update_inventory_style()
 	ui_mgr.show_toast(RoomsI18n.t("toast_quality", [settings_mgr.quality_label()]), 2.2)
 
 
@@ -1146,6 +1223,7 @@ func restart_for_render() -> void:
 
 func refresh_mobile_mode() -> void:
 	var en := settings_mgr.compute_mobile_enabled()
+	ui_mgr.update_inventory_style()
 	var mg := ui_mgr.get_node_ref("mobile_group")
 	if mg != null:
 		mg.visible = en and (state == State.PLAYING)
@@ -1168,6 +1246,8 @@ func cycle_mobile_mode() -> void:
 
 func _on_net_session_synced(seed_val: int, room_idx: int, start_room_idx: int = 0) -> void:
 	if not net.is_host:
+		for modifier in active_modifiers:
+			active_modifiers[modifier] = bool(net.session_modifiers.get(modifier, false))
 		active_modifiers["admin_panel"] = false
 		admin_ctrl.reset_all(player_col, true)
 		ui_mgr.open_admin_panel(false)
@@ -1177,8 +1257,10 @@ func _on_net_session_synced(seed_val: int, room_idx: int, start_room_idx: int = 
 	var needs_load := not net.is_host and seed_val > 0 and (room_mgr.world_seed != seed_val or room_mgr.highest_opened < start_room_idx or state == State.MENU)
 	var returning := needs_load and (seed_val == _last_client_run_seed or room_idx > start_room_idx)
 	if needs_load:
-		reset_run(seed_val, start_room_idx)
+		reset_run(seed_val, start_room_idx, false)
 		_last_client_run_seed = seed_val
+		if not returning:
+			_enter_new_run(net.session_rare_intro)
 	if room_idx > room_mgr.highest_opened:
 		for idx in range(room_mgr.highest_opened, room_idx):
 			var r: RoomScene = room_mgr.room_by_idx.get(idx) as RoomScene
@@ -1187,11 +1269,10 @@ func _on_net_session_synced(seed_val: int, room_idx: int, start_room_idx: int = 
 					var visual_rng := RandomNumberGenerator.new()
 					visual_rng.seed = seed_val
 					room_mgr.break_door_by_a60(idx, false, null, visual_rng, null)
-					advance_door_progress(idx, false)
+					advance_door_progress(idx, false, true)
 				else:
-					open_room_door(idx, false, true)
+					open_room_door(idx, false, true, true)
 	if returning:
-		_spectator_only_seed = seed_val
 		start_spectating()
 	ui_mgr.show_toast(RoomsI18n.t("toast_sync", [room_idx]), 2.8)
 
@@ -1209,6 +1290,26 @@ func _on_remote_door_opened(room_index: int, slam: bool = false) -> void:
 func _on_remote_entity_event(msg: Dictionary) -> void:
 	var kind := String(msg.get("k", ""))
 	var from_host := bool(msg.get("_from_host", false))
+	if kind.begins_with("item_") or kind.begins_with("terminal_"):
+		if msg.get("seed") != room_mgr.world_seed:
+			return
+		var sender := String(msg.get("_sender", ""))
+		if kind.begins_with("item_"):
+			item_transfer.receive(msg, sender, from_host)
+		elif kind == "terminal_pickup" and net.is_host:
+			terminal.grant_pickup(int(msg.get("room", -1)), sender)
+		elif kind == "terminal_pickup_grant" and from_host:
+			terminal.finish_pickup(int(msg.get("room", -1)), String(msg.get("owner", "")))
+		elif kind == "terminal_capture" and net.is_host and not bool(net.remote_dead.get(sender, true)):
+			var cause := String(msg.get("cause", ""))
+			if entity_dir.is_terminal_target_active(cause) and not terminal.blocks(cause):
+				terminal.freeze(cause)
+				terminal.show_remote_break(sender)
+				net.broadcast_entity_event({"k":"terminal_confirm", "cause":cause, "owner":sender, "seed":room_mgr.world_seed})
+		elif kind == "terminal_confirm" and from_host:
+			terminal.freeze(String(msg.get("cause", "")))
+			terminal.show_remote_break(String(msg.get("owner", "")))
+		return
 	# Client-allowed gameplay sync events (Make Haste levers & A-120 client hit relay)
 	if kind == "lever_pull":
 		interact_ctrl.pull_wall_lever(int(msg.get("r", -1)), int(msg.get("l", -1)), true)
@@ -1226,23 +1327,6 @@ func _on_remote_entity_event(msg: Dictionary) -> void:
 			elif room != null and locker_index >= 0 and locker_index < room.lockers.size() and _can_arm_locker_mine(room, locker_index):
 				_clear_locker_mine()
 				_start_locker_mine(room, locker_index)
-		return
-	if kind == "start_game":
-		if not from_host:
-			return
-		var s := int(msg.get("seed", 0))
-		if s <= 0 or s == _spectator_only_seed:
-			return
-		var m: Variant = msg.get("mods", null)
-		if m is Dictionary:
-			active_modifiers = (m as Dictionary).duplicate()
-			ui_mgr.update_menu_modifiers_ui()
-		if not bool(active_modifiers.get("admin_panel", false)):
-			admin_ctrl.reset_all(player_col, true)
-		var sr := int(msg.get("start_room", 0))
-		if room_mgr.world_seed != s or checkpoint_room != sr:
-			reset_run(s, sr)
-		menu_begin_game(true, "")
 		return
 	if kind == "mods_update":
 		if not from_host:
@@ -1334,6 +1418,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	run_time += delta
+	terminal.check_chair(delta)
 	room_mgr.process_doors(delta)
 	player_ctrl.process_flashlight(delta, active_modifiers, entity_dir, ui_mgr, rng)
 
@@ -1365,7 +1450,7 @@ func _physics_process(delta: float) -> void:
 	if mine_survival_active():
 		_update_mine_fall(delta)
 	else:
-		player_ctrl.process_movement(delta, active_modifiers, ui_mgr.chat_open, entity_dir, rng)
+		player_ctrl.process_movement(delta, active_modifiers, ui_mgr.chat_open or terminal.stomp_in_progress(), entity_dir, rng)
 		var in_post := room_mgr.is_inside_safe_room(player_body.global_position)
 		if in_post and not _inside_observation_post and not net.is_online():
 			entity_dir.despawn_all(false)
@@ -1373,11 +1458,15 @@ func _physics_process(delta: float) -> void:
 		var current := room_mgr.room_by_idx.get(room_mgr.current_room_idx) as RoomScene
 		if current != null and current.room_type == "after_the_run":
 			current.play_arrival_detail(player_body.global_position, assets, audio)
+		elif current != null and current.room_type == "darkroom":
+			current.develop_darkroom_print(player_body.global_position)
 	entity_dir.process_a90(delta, active_modifiers)
 	ui_mgr.update_playing_hud(delta, hp, haste_timer, active_modifiers)
 
 
 func _process(delta: float) -> void:
+	terminal.tick(delta)
+	item_transfer.tick(delta)
 	if net == null or entity_dir == null or avatar_mgr == null:
 		return
 	if net.is_online() and settings_mgr != null and not settings_mgr.mobile_controls_enabled:
@@ -1387,15 +1476,18 @@ func _process(delta: float) -> void:
 	entity_dir.update_warp_fx(delta)
 
 	if state == State.DEAD:
+		ui_mgr.get_node_ref("arch_restart_hint").visible = can_restart_run()
 		_process_architect_death(delta)
 		return
 	if state == State.SPECTATING:
+		ui_mgr.get_node_ref("b_sp_r").visible = can_restart_run()
 		room_mgr.process_doors(delta)
 		_process_spectating(delta)
 		return
 	if state != State.PLAYING:
 		return
 	if mine_survival_active():
+		forecast_phone.reset()
 		cam.global_position = _mine_fall.global_position + Vector3.UP * 0.22
 		var basis := _mine_fall.global_basis.orthonormalized()
 		basis = Basis(Quaternion(basis).slerp(Quaternion(Basis(Vector3.UP, player_ctrl.yaw)), 0.37))
@@ -1406,6 +1498,8 @@ func _process(delta: float) -> void:
 	ui_mgr.update_debug_panel(delta)
 	var a075_threat := entity_dir.a075_active and (entity_dir.a075_phase == 1 or entity_dir.a075_phase == 2)
 	player_ctrl.process_camera_and_viewmodel(delta, ui_mgr.get_node_ref("locker_mask") as ColorRect, a075_threat)
+	terminal.apply_viewmodel()
+	forecast_phone.tick(delta)
 
 
 func _sync_net_local_state() -> void:
@@ -1439,6 +1533,18 @@ func _sync_net_local_state() -> void:
 		if rp_v is Dictionary and not bool((rp_v as Dictionary).get("dead", false)):
 			alive_now += 1
 	net.update_presence(room_mgr.highest_opened, alive_now, 1 + avatar_mgr.remote_players.size())
+
+
+func _entity_death_style(cause: String) -> int:
+	match cause:
+		"A-60": return 1
+		"A-60'": return 2
+		"A-120": return 3
+		"A-90": return 4
+		"A-085": return 5
+		"A-160": return 6
+		"The Darkness": return 7
+	return 8 if cause == RoomsI18n.t("mine_name") else 0
 
 
 func _process_architect_death(delta: float) -> void:
@@ -1488,6 +1594,7 @@ func _process_architect_death(delta: float) -> void:
 	else:
 		if _death_phase == 0:
 			if imat != null:
+				imat.set_shader_parameter("elapsed", _death_phase_t)
 				imat.set_shader_parameter("red_amt", lerpf(0.92, 0.78, clampf(_death_phase_t / 0.48, 0.0, 1.0)))
 			if _death_phase_t >= 0.48:
 				_death_phase = 1
@@ -1496,6 +1603,7 @@ func _process_architect_death(delta: float) -> void:
 		elif _death_phase == 1:
 			var sp := clampf(_death_phase_t / 0.80, 0.0, 1.0)
 			if imat != null:
+				imat.set_shader_parameter("elapsed", 0.48 + _death_phase_t)
 				imat.set_shader_parameter("shrink_amt", sp)
 				imat.set_shader_parameter("red_amt", lerpf(0.78, 0.0, ease(sp, 0.55)))
 			if sp >= 1.0:
@@ -1611,6 +1719,8 @@ func _update_joystick_from_pos(pos: Vector2) -> void:
 
 
 func _reset_touch_state() -> void:
+	_inventory_touch = -1
+	item_transfer.held_slot = -1
 	_joy_touch_id = -1
 	_look_touch_id = -1
 	_tap_touch_id = -1
@@ -1625,19 +1735,33 @@ func _reset_touch_state() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if state == State.RUN_INTRO:
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouse and ui_mgr.debug_panel != null and ui_mgr.debug_panel.visible:
 		return
 	if event is InputEventKey and not (event as InputEventKey).pressed and not (event as InputEventKey).echo:
-		if (event as InputEventKey).keycode == KEY_V:
+		var released := event as InputEventKey
+		if released.keycode in [KEY_1, KEY_2, KEY_3] and _inventory_touch == -1:
+			item_transfer.release(int(released.keycode) - KEY_1)
+		if released.keycode == KEY_V:
 			net.voice_talking = false
 	if state == State.PLAYING and mine_survival_active():
-		if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or (event is InputEventScreenTouch and event.pressed):
+		var keyboard_press: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE
+		var mouse_press: bool = event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.pressed and event.button_index == MOUSE_BUTTON_LEFT
+		var touch_press: bool = event is InputEventScreenTouch and event.pressed and not event.canceled
+		if keyboard_press or mouse_press or touch_press:
 			_mine_prompt.press()
 		get_viewport().set_input_as_handled()
 		return
 
 	if event is InputEventScreenTouch:
 		var te := event as InputEventScreenTouch
+		if te.index == _inventory_touch and not te.pressed:
+			_inventory_touch = -1
+			item_transfer.release(item_transfer.held_slot, te.canceled)
+			get_viewport().set_input_as_handled()
+			return
 		if te.pressed and not settings_mgr.mobile_controls_enabled and settings_mgr.mobile_override == 0:
 			settings_mgr.touch_seen = true
 			refresh_mobile_mode()
@@ -1661,16 +1785,21 @@ func _input(event: InputEvent) -> void:
 		if te.pressed:
 			var inventory_slot := ui_mgr.inventory_slot_at(te.position)
 			if inventory_slot >= 0:
-				ui_mgr.use_inventory(inventory_slot)
+				if _inventory_touch == -1 and item_transfer.held_slot < 0:
+					_inventory_touch = te.index
+					item_transfer.press(inventory_slot)
 				get_viewport().set_input_as_handled()
 				return
 			if _point_hits_mobile_btn(te.position):
+				return
+			var on_movement_side := te.position.x < vp_sz.x * 0.44
+			if on_movement_side and _joy_touch_id != -1:
 				return
 			if _tap_touch_id == -1:
 				_tap_touch_id = te.index
 				_tap_start_pos = te.position
 				_tap_start_time_ms = Time.get_ticks_msec()
-			if te.position.x < vp_sz.x * 0.44 and _joy_touch_id == -1:
+			if on_movement_side:
 				_joy_touch_id = te.index
 				var half := Vector2(110.0, 110.0)
 				_joy_origin = Vector2(
@@ -1688,8 +1817,9 @@ func _input(event: InputEvent) -> void:
 				var dt_ms := Time.get_ticks_msec() - _tap_start_time_ms
 				var dist_px := te.position.distance_to(_tap_start_pos)
 				_tap_touch_id = -1
-				if dt_ms <= 300 and dist_px <= 20.0 and not player_ctrl.is_hiding and not _point_hits_mobile_btn(te.position):
-					interact_ctrl.try_tap_world_interact(te.position, ui_mgr.reticle_screen_pos)
+				if not te.canceled and dt_ms <= 300 and dist_px <= 20.0 and not player_ctrl.is_hiding and not _point_hits_mobile_btn(te.position):
+					if not item_transfer.accept():
+						interact_ctrl.try_tap_world_interact(te.position, ui_mgr.reticle_screen_pos)
 			if te.index == _joy_touch_id:
 				_joy_touch_id = -1
 				player_ctrl.joy_vec = Vector2.ZERO
@@ -1703,7 +1833,6 @@ func _input(event: InputEvent) -> void:
 
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
-		var vp_sz := get_viewport().get_visible_rect().size
 		if state == State.SPECTATING and sd.index == _look_touch_id:
 			var sp_sens := 0.0044 * settings_mgr.mouse_sens_mult
 			_spectate_yaw -= sd.relative.x * sp_sens
@@ -1714,8 +1843,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if sd.index == _joy_touch_id:
 			_update_joystick_from_pos(sd.position)
-		elif sd.index == _look_touch_id or (_look_touch_id == -1 and sd.position.x > vp_sz.x * 0.35):
-			_look_touch_id = sd.index
+		elif sd.index == _look_touch_id:
 			if player_ctrl.locker_transition_t < 1.0:
 				return
 			var sens := 0.0044 * settings_mgr.mouse_sens_mult
@@ -1846,7 +1974,7 @@ func _input(event: InputEvent) -> void:
 			elif not player_ctrl.is_hiding and ke.keycode == KEY_Q:
 				player_ctrl.set_active_tool(1 - player_ctrl.active_tool)
 			elif ke.keycode in [KEY_1, KEY_2, KEY_3]:
-				ui_mgr.use_inventory(int(ke.keycode) - KEY_1)
+				item_transfer.press(int(ke.keycode) - KEY_1)
 				get_viewport().set_input_as_handled()
 			elif ke.keycode == KEY_R:
 				player_ctrl.try_reload_flashlight(ui_mgr)
@@ -1858,7 +1986,7 @@ func _input(event: InputEvent) -> void:
 
 	elif event is InputEventMouseMotion and (state == State.PLAYING or state == State.SPECTATING):
 		var mm := event as InputEventMouseMotion
-		if ui_mgr.chat_open:
+		if ui_mgr.chat_open or mm.device == InputEvent.DEVICE_ID_EMULATION:
 			return
 		if state == State.SPECTATING:
 			if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -1879,7 +2007,7 @@ func _input(event: InputEvent) -> void:
 
 	elif event is InputEventMouseButton and (state == State.PLAYING or state == State.SPECTATING):
 		var mb := event as InputEventMouseButton
-		if ui_mgr.chat_open:
+		if ui_mgr.chat_open or mb.device == InputEvent.DEVICE_ID_EMULATION:
 			return
 		if state == State.SPECTATING:
 			if mb.pressed:
