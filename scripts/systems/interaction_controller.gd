@@ -175,6 +175,31 @@ func pull_wall_lever(r_idx: int, l_idx: int, from_remote: bool = false) -> void:
 			net_node.call("broadcast_entity_event", {"k": "lever_pull", "r": r_idx, "l": l_idx}, true)
 
 
+func _tap_pickup(point: Vector2, space: PhysicsDirectSpaceState3D) -> Dictionary:
+	var best := clampf(cam.get_viewport().get_visible_rect().size.y * 0.075, 42.0, 76.0)
+	var result := {}
+	for candidate in get_tree().get_nodes_in_group("world_pickups"):
+		var body := candidate as Node3D
+		if body == null or not body.is_visible_in_tree() or body.is_queued_for_deletion():
+			continue
+		var pos := body.global_position
+		if cam.global_position.distance_squared_to(pos) > 4.0 or cam.is_position_behind(pos):
+			continue
+		var distance := point.distance_to(cam.unproject_position(pos))
+		if distance >= best:
+			continue
+		var target := collider_to_interact_dict(body, true)
+		if target.is_empty():
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(cam.global_position, pos, 0xFFFFFFFF, [player_body.get_rid()])
+		var hit := space.intersect_ray(ray)
+		if not hit.is_empty() and hit.get("collider") != body:
+			continue
+		best = distance
+		result = target
+	return result
+
+
 func try_tap_world_interact(screen_pos: Vector2, reticle_screen_pos: Vector2) -> void:
 	if player_ctrl.is_action_locked():
 		return
@@ -187,10 +212,15 @@ func try_tap_world_interact(screen_pos: Vector2, reticle_screen_pos: Vector2) ->
 		if not hit.is_empty():
 			var col: Object = hit.get("collider")
 			if col != null and col.has_meta("interact_type"):
-				var parsed := collider_to_interact_dict(col)
+				var parsed := collider_to_interact_dict(col, true)
 				if not parsed.is_empty():
 					execute_interact_target(parsed)
 					return
+
+		var nearby := _tap_pickup(screen_pos, space_state)
+		if not nearby.is_empty():
+			execute_interact_target(nearby)
+			return
 
 	if screen_pos.distance_to(reticle_screen_pos) <= 86.0:
 		execute_interact_target(find_smart_reticle_target())
@@ -214,7 +244,7 @@ func _localize_pickup_name(pkind: String, fallback: String) -> String:
 	return fallback
 
 
-func collider_to_interact_dict(col: Object) -> Dictionary:
+func collider_to_interact_dict(col: Object, touch: bool = false) -> Dictionary:
 	if col == null or not col.has_meta("interact_type"):
 		return {}
 	if player_ctrl.is_action_locked():
@@ -267,7 +297,7 @@ func collider_to_interact_dict(col: Object) -> Dictionary:
 			return {"type": "lever", "room_index": r_idx, "lever_index": l_idx, "label": RoomsI18n.t("prompt_lever_pull")}
 	elif itype == "pickup":
 		var node3d := col as Node3D
-		if node3d != null and (bool(node3d.get_meta("picked_up", false)) or cam_pos.distance_to(node3d.global_position) > PICKUP_INTERACT_DIST):
+		if node3d != null and (bool(node3d.get_meta("picked_up", false)) or cam_pos.distance_to(node3d.global_position) > (2.0 if touch else PICKUP_INTERACT_DIST)):
 			return {}
 		var pk := String(col.get_meta("pickup_kind"))
 		var pname := _localize_pickup_name(pk, String(col.get_meta("pickup_prompt")))

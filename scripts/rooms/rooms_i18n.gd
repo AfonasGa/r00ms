@@ -13,6 +13,8 @@ const DICT: Dictionary = {
 	"phone_no_signal": {"ru": "НЕТ СИГНАЛА", "en": "NO SIGNAL"},
 	"item_adrenaline": {"ru": "Адреналин", "en": "Adrenaline"},
 	"adm_adrenaline": {"ru": "Выдать адреналин", "en": "Give adrenaline"},
+	"adm_terminal_cross": {"ru": "Выдать терминал-крест", "en": "Give cross terminal"},
+	"adm_forecast_phone": {"ru": "Выдать раскладушку", "en": "Give flip phone"},
 	"adm_medkit": {"ru": "Выдать аптечку", "en": "Give medkit"},
 	"inventory_full": {"ru": "Все три слота заняты", "en": "All three slots are full"},
 	# Language switcher

@@ -73,6 +73,8 @@ var _callback_accum := 0.0
 var _local_state: Dictionary = {}
 var _pending_open_invite := false
 var _pending_startup_lobby := 0
+var _pending_invites := {}
+var _last_invite_notice := -15000
 var _last_synced_seed := 0
 
 # Rich presence (friend list shows "r00ms | A-003 | живых: 2/3")
@@ -222,7 +224,11 @@ func _try_join_startup_lobby() -> void:
 	if _pending_startup_lobby > 0 and steam_ready:
 		var lid := _pending_startup_lobby
 		_pending_startup_lobby = 0
-		join_steam_lobby(lid)
+		# Steam startup passes only a lobby ID. Require a friend advertising it.
+		for entry in _collect_friend_lobbies():
+			if entry.id == lid:
+				_check_invite(entry.friend_id, lid, true)
+				break
 
 
 func is_online() -> bool:
@@ -313,6 +319,7 @@ func _collect_friend_lobbies() -> Array[Dictionary]:
 				"id": flobby,
 				"name": lname,
 				"friend_name": fname,
+				"friend_id": fid,
 				"members": members,
 				"is_friend": true,
 				"is_self": (flobby == current_lobby_id),
@@ -393,6 +400,8 @@ func join_steam_lobby(lobby_id: int) -> bool:
 	if mode == "steam" and current_lobby_id == lobby_id:
 		emit_signal("status_changed", get_summary_status())
 		return true
+	if not _is_rooms_lobby(lobby_id):
+		return false
 	disconnect_session()
 	is_host = false
 	mode = "steam"
@@ -790,6 +799,7 @@ func _wire_enet_signals() -> void:
 
 
 func disconnect_session() -> void:
+	_pending_invites.clear()
 	if mode == "steam" and _steam != null:
 		for pid in _peer_steam_ids:
 			_steam.call("closeP2PSessionWithUser", pid)
@@ -974,6 +984,7 @@ func _process(delta: float) -> void:
 					"r": int(_local_state.get("room", 0)),
 					"hp": int(_local_state.get("hp", 100)),
 					"insp": bool(_local_state.get("insp", false)),
+					"held": String(_local_state.get("held", "")),
 					"inj": float(_local_state.get("inj", 0.0)),
 					"rl": float(_local_state.get("rl", -1.0)),
 					"pu": float(_local_state.get("pu", 0.0)),
@@ -1337,6 +1348,18 @@ func _on_steam_lobby_joined(lobby_id: int, _perm: int, _locked: bool, response: 
 
 
 func _on_steam_lobby_data_update(success: int, lobby_id: int, _member_id: int) -> void:
+	if _pending_invites.has(lobby_id) and _member_id == lobby_id:
+		var request: Dictionary = _pending_invites[lobby_id]
+		_pending_invites.erase(lobby_id)
+		if success == 1 and Time.get_ticks_msec() < request.expires and _is_steam_friend(request.sender) and _is_rooms_lobby(lobby_id):
+			if request.join_now:
+				join_steam_lobby(lobby_id)
+				return
+			if Time.get_ticks_msec() - _last_invite_notice >= 15000:
+				_last_invite_notice = Time.get_ticks_msec()
+				var sender_name := String(_steam.call("getFriendPersonaName", request.sender)).strip_escapes().left(40)
+				invite_received.emit(sender_name, lobby_id)
+				status_changed.emit("Приглашение от %s (примите в Shift+Tab)" % sender_name)
 	if success == 1 and lobby_id == current_lobby_id:
 		_try_emit_lobby_sync(lobby_id)
 	elif success == 1 and not _friend_lobby_entries.is_empty():
@@ -1364,21 +1387,39 @@ func _on_steam_lobby_chat_update(lobby_id: int, _changed_id: int, _making_change
 		emit_signal("status_changed", get_summary_status())
 
 
-func _on_steam_lobby_invite(inviter_id: int, lobby_id: int, _game_id: int) -> void:
-	var inv_name := String(_steam.call("getFriendPersonaName", inviter_id)) if _steam != null else "Друг"
-	emit_signal("invite_received", inv_name, lobby_id)
-	emit_signal("status_changed", "Приглашение от %s (примите в Shift+Tab)" % inv_name)
+func _is_rooms_lobby(lobby_id: int) -> bool:
+	return steam_ready and _steam != null and lobby_id > 0 and _steam.call("getLobbyData", lobby_id, "r00ms_tag") == LOBBY_FILTER_TAG
 
 
-func _on_steam_join_requested(lobby_id: int, _friend_id: int) -> void:
-	if lobby_id > 0:
-		join_steam_lobby(lobby_id)
+func _is_steam_friend(sender: int) -> bool:
+	return steam_ready and _steam != null and sender > 0 and sender != steam_id and bool(_steam.call("hasFriend", sender, FRIEND_FLAG_IMMEDIATE))
 
 
-func _on_steam_join_game_requested(_user_id: int, connect_str: String) -> void:
-	var lid := _parse_connect_lobby(connect_str)
-	if lid > 0:
-		join_steam_lobby(lid)
+func _check_invite(sender: int, lobby_id: int, join_now: bool) -> void:
+	if lobby_id <= 0 or lobby_id == current_lobby_id or not _is_steam_friend(sender):
+		return
+	var now := Time.get_ticks_msec()
+	for key in _pending_invites.keys():
+		if _pending_invites[key].expires <= now or (join_now and _pending_invites[key].join_now):
+			_pending_invites.erase(key)
+	if not join_now and (now - _last_invite_notice < 15000 or _pending_invites.has(lobby_id) or _pending_invites.size() >= 8):
+		return
+	_pending_invites[lobby_id] = {"sender": sender, "expires": now + 8000, "join_now": join_now}
+	if not _steam.call("requestLobbyData", lobby_id):
+		_pending_invites.erase(lobby_id)
+
+
+func _on_steam_lobby_invite(inviter_id: int, lobby_id: int, game_id: int) -> void:
+	if game_id == SPACEWAR_APP_ID:
+		_check_invite(inviter_id, lobby_id, false)
+
+
+func _on_steam_join_requested(lobby_id: int, friend_id: int) -> void:
+	_check_invite(friend_id, lobby_id, true)
+
+
+func _on_steam_join_game_requested(user_id: int, connect_str: String) -> void:
+	_check_invite(user_id, _parse_connect_lobby(connect_str), true)
 
 
 func _refresh_steam_lobby_members() -> void:

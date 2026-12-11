@@ -313,6 +313,7 @@ func _spawn_pickup_at(assets: RoomAssets, pos: Vector3, kind: String, prompt: St
 	if node == null:
 		return null
 	node.position = pos
+	node.add_to_group("world_pickups")
 	node.set_meta("interact_type", "pickup")
 	node.set_meta("pickup_kind", kind)
 	node.set_meta("pickup_prompt", prompt)

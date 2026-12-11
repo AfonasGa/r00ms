@@ -81,6 +81,8 @@ func on_remote_locker_action(peer_key: String, room_idx: int, locker_idx: int, e
 	if remote_players.has(peer_key):
 		var rp: Dictionary = remote_players[peer_key]
 		rp["hiding"] = entering
+		if entering and is_instance_valid(rp.get("node")):
+			rp["node"].hide()
 		rp["hide_room"] = room_idx if entering else -1
 		rp["hide_locker"] = locker_idx if entering else -1
 		rp["interact_t"] = 0.85
@@ -205,7 +207,8 @@ func on_remote_state(peer_key: String, msg: Dictionary) -> void:
 		lbl_node.text = "%s [МЁРТВ]" % String(rp["name"]) if bool(rp["dead"]) else "%s [A-%03d]" % [String(rp["name"]), int(rp["room"])]
 	var root_n := rp.get("node") as Node3D
 	if is_instance_valid(root_n):
-		root_n.visible = not bool(rp["dead"])
+		root_n.visible = not bool(rp["dead"]) and not next_hide
+		(root_n as DummiAvatar).set_held_item(String(msg.get("held", "")))
 		if newly_created:
 			root_n.position = rp["tgt_pos"]
 			root_n.rotation.y = float(rp["tgt_yaw"])
@@ -223,7 +226,10 @@ func process_remote_players(delta: float) -> void:
 		if bool(rp.get("dead", false)):
 			av.visible = false
 			continue
-		av.visible = true
+		av.visible = not bool(rp.get("hiding", false))
+		if not av.visible:
+			av.position = rp["tgt_pos"]
+			continue
 		var prev_pos := av.position
 		av.position = av.position.lerp(rp["tgt_pos"], a)
 		av.rotation.y = lerp_angle(av.rotation.y, float(rp["tgt_yaw"]), a)

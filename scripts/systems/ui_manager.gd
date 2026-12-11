@@ -49,6 +49,7 @@ var joy_ring: Panel = null
 var joy_knob: Panel = null
 var mobile_btns: Array[Control] = []
 var inventory_slots: Array[Button] = []
+var _adrenaline_notice := Label.new()
 var _inventory_row: HBoxContainer
 var _inventory_glass: Array[ShaderMaterial] = []
 var _adrenaline_fx: ColorRect
@@ -649,6 +650,17 @@ func _build_inventory(hud_group: Control) -> void:
 	slots.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	slots.offset_bottom = -17
 	_inventory_row = slots
+	hud_group.add_child(_adrenaline_notice)
+	_adrenaline_notice.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_adrenaline_notice.offset_left = -180
+	_adrenaline_notice.offset_right = 180
+	_adrenaline_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_adrenaline_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_adrenaline_notice.add_theme_font_override("font", preload("res://assets/fonts/Montserrat-Medium.ttf"))
+	_adrenaline_notice.add_theme_font_size_override("font_size", 15)
+	_adrenaline_notice.add_theme_constant_override("outline_size", 5)
+	_adrenaline_notice.modulate = Color("#ffb392")
+	_adrenaline_notice.hide()
 	var bare := StyleBoxEmpty.new()
 	for i in range(3):
 		var slot := Button.new()
@@ -691,6 +703,8 @@ func update_inventory_style() -> void:
 	_inventory_row.offset_left = -half_width
 	_inventory_row.offset_right = half_width
 	_inventory_row.offset_top = _inventory_row.offset_bottom - diameter
+	_adrenaline_notice.offset_top = _inventory_row.offset_top - 32
+	_adrenaline_notice.offset_bottom = _inventory_row.offset_top - 6
 	for i in range(inventory_slots.size()):
 		inventory_slots[i].custom_minimum_size = Vector2(diameter, diameter)
 		if _inventory_glass[i].shader != shader:
@@ -1707,11 +1721,45 @@ func _build_admin_scroll(modal: Control) -> void:
 	box.add_child(sub)
 	ui["adm_sub"] = sub
 
+	var tabs := HBoxContainer.new()
+	box.add_child(tabs)
+	var sections: Array[VBoxContainer] = []
+	var group := ButtonGroup.new()
+	for i in range(5):
+		var tab := Button.new()
+		tab.button_group = group
+		tab.toggle_mode = true
+		tab.button_pressed = i == 0
+		tab.custom_minimum_size.y = 44
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.add_theme_font_size_override("font_size", 15)
+		tab.add_theme_color_override("font_pressed_color", Color("#ffda98"))
+		tab.focus_mode = Control.FOCUS_NONE
+		tabs.add_child(tab)
+		ui["adm_tab_" + str(i)] = tab
+		var section := VBoxContainer.new()
+		section.visible = i == 0
+		section.add_theme_constant_override("separation", 3)
+		box.add_child(section)
+		sections.append(section)
+		tab.pressed.connect(func() -> void:
+			for j in range(sections.size()):
+				sections[j].visible = j == i
+			scroll.scroll_vertical = 0
+		)
+
 	var add_cmd := func(txt: String, cb: Callable, col: Color = Color(0.85, 0.88, 0.94), loc_key: String = "") -> Button:
 		var b := Button.new()
 		b.text = txt
-		b.custom_minimum_size = Vector2(0, 36)
+		b.custom_minimum_size = Vector2(0, 44)
 		RoomsUI.style_link_button(b, 17, HORIZONTAL_ALIGNMENT_LEFT)
+		for state_name in ["normal", "hover", "pressed"]:
+			var surface := StyleBoxFlat.new()
+			surface.bg_color = Color("#171d24db") if state_name == "normal" else Color("#303742")
+			surface.content_margin_left = 14
+			surface.border_width_left = 2
+			surface.border_color = Color(col, 0.28) if state_name == "normal" else col
+			b.add_theme_stylebox_override(state_name, surface)
 		b.add_theme_color_override("font_color", col)
 		if not loc_key.is_empty():
 			ui["adm_cmd_" + loc_key] = b
@@ -1727,7 +1775,16 @@ func _build_admin_scroll(modal: Control) -> void:
 			else:
 				cb.call()
 		)
-		box.add_child(b)
+		var page := 0
+		if loc_key in ["adm_grant_all", "adm_revive_all"]:
+			page = 4
+		elif loc_key.begins_with("adm_spawn") or loc_key in ["adm_place_mine", "adm_despawn"]:
+			page = 3
+		elif loc_key in ["adm_gummy", "adm_bats5", "adm_refill", "adm_adrenaline", "adm_terminal_cross", "adm_forecast_phone"]:
+			page = 1
+		elif loc_key in ["adm_skip5", "adm_skip10", "adm_tp_door", "adm_blackout"] or txt.begins_with("game speed"):
+			page = 2
+		sections[page].add_child(b)
 		return b
 
 	add_cmd.call("revive", func() -> void: game.call("admin_revive_self"), Color(0.35, 1.0, 0.55), "adm_revive")
@@ -1820,7 +1877,7 @@ func _build_admin_scroll(modal: Control) -> void:
 	add_cmd.call("revive all peers", func() -> void:
 		game.call("admin_revive_self")
 		if net != null and net.is_online():
-			net.broadcast_entity_event({"k": "admin_revive"}, true)
+			net.broadcast_entity_event({"k": "admin_revive", "seed": room_mgr.world_seed}, true)
 		show_toast(RoomsI18n.t("toast_revived"), 2.5)
 	, Color(0.35, 1.0, 0.55), "adm_revive_all")
 	add_cmd.call("spawn a-60", func() -> void: entities.spawn_a60(false), Color(0.85, 0.88, 0.94), "adm_spawn_a60")
@@ -1870,8 +1927,8 @@ func _build_admin_scroll(modal: Control) -> void:
 			if not net.is_host:
 				show_toast(RoomsI18n.t("adm_host_only"), 2.0)
 				return
-			net.broadcast_entity_event({"k": "admin_grant"}, true)
-			show_toast(RoomsI18n.t("toast_admin_granted"), 2.5)
+			net.broadcast_entity_event({"k": "admin_grant", "seed": room_mgr.world_seed}, true)
+			show_toast("Доступ отправлен напарникам" if RoomsI18n.lang == "ru" else "Access sent to teammates", 2.5)
 	, Color(0.85, 0.88, 0.94), "adm_grant_all")
 
 	var btn_back := Button.new()
@@ -2442,10 +2499,13 @@ func apply_localization() -> void:
 	set_txt.call("btn_set_back", "menu_back_arrow")
 
 	# Admin
+	var categories := ["Игрок", "Вещи", "Мир", "Монстры", "Кооп"] if RoomsI18n.lang == "ru" else ["Player", "Items", "World", "Entities", "Co-op"]
+	for i in range(categories.size()):
+		(ui["adm_tab_" + str(i)] as Button).text = categories[i]
 	set_txt.call("adm_title", "adm_title")
 	set_txt.call("adm_sub", "adm_sub")
 	set_txt.call("btn_adm_back", "menu_back_arrow")
-	for lk in ["adm_revive", "adm_kill", "adm_heal", "adm_gummy", "adm_bats5", "adm_adrenaline", "adm_skip5", "adm_skip10", "adm_despawn", "adm_blackout", "adm_revive_all", "adm_spawn_a60", "adm_spawn_a60p", "adm_spawn_a075", "adm_spawn_a085", "adm_spawn_a160", "adm_place_mine", "adm_spawn_a90", "adm_spawn_a120", "adm_tp_door", "adm_refill", "adm_grant_all"]:
+	for lk in ["adm_revive", "adm_kill", "adm_heal", "adm_gummy", "adm_bats5", "adm_adrenaline", "adm_terminal_cross", "adm_forecast_phone", "adm_skip5", "adm_skip10", "adm_despawn", "adm_blackout", "adm_revive_all", "adm_spawn_a60", "adm_spawn_a60p", "adm_spawn_a075", "adm_spawn_a085", "adm_spawn_a160", "adm_place_mine", "adm_spawn_a90", "adm_spawn_a120", "adm_tp_door", "adm_refill", "adm_grant_all"]:
 		set_txt.call("adm_cmd_" + lk, lk)
 
 	# Architect & Spectate & Chat
@@ -2544,6 +2604,8 @@ func open_admin_panel(open: bool) -> void:
 		var sc := ui["m_admin_scroll"] as Control
 		sc.visible = open
 		if open:
+			for action in ["adm_grant_all", "adm_revive_all"]:
+				(ui["adm_cmd_" + action] as Button).disabled = not net.is_online() or not net.is_host
 			sc.modulate.a = 0.0
 			create_tween().tween_property(sc, "modulate:a", 1.0, 0.18)
 	if ui.has("m_settings_scroll"):
@@ -2848,6 +2910,9 @@ func chat_set_readonly(ro: bool) -> void:
 
 func update_playing_hud(delta: float, hp: int, haste_timer: float, active_modifiers: Dictionary) -> void:
 	var adrenaline := player_ctrl.adrenaline_time
+	_adrenaline_notice.visible = adrenaline > 0.0
+	if adrenaline > 0.0:
+		_adrenaline_notice.text = "Адреналин · повтор опасен" if RoomsI18n.lang == "ru" else "Adrenaline · unsafe to reuse"
 	var adrenaline_alpha := 0.0
 	if adrenaline > 50.0:
 		adrenaline_alpha = 0.20

@@ -212,6 +212,7 @@ func reset_run(forced_seed: int = -1, start_room: int = -1, enter_playing: bool 
 
 	hp = 100
 	revives_left = 1
+	_revive_pending = false
 	_overdose_death = false
 	if is_instance_valid(_overdose_glitch):
 		_overdose_glitch.queue_free()
@@ -874,11 +875,16 @@ func can_revive() -> bool:
 	return not _overdose_death and (can_use_admin() or revives_left > 0)
 
 
-func try_revive_player() -> void:
-	if not can_revive():
+var _revive_pending := false
+
+
+func try_revive_player(host_override: bool = false) -> void:
+	if state not in [State.DEAD, State.SPECTATING] or _revive_pending or _overdose_death:
+		return
+	if not host_override and not can_revive():
 		ui_mgr.show_toast(RoomsI18n.t("toast_revive_none"), 2.0)
 		return
-	if not can_use_admin():
+	if not host_override and not can_use_admin():
 		revives_left = maxi(revives_left - 1, 0)
 	else:
 		run_used_admin = true
@@ -898,10 +904,13 @@ func try_revive_player() -> void:
 	if arch_restart != null:
 		arch_restart.visible = false
 
+	_revive_pending = true
 	var tw := create_tween()
 	tw.tween_interval(0.55)
 	tw.tween_callback(func() -> void:
-		_execute_revive()
+		if _revive_pending and state in [State.DEAD, State.SPECTATING]:
+			_execute_revive()
+		_revive_pending = false
 	)
 
 
@@ -951,7 +960,7 @@ func admin_revive_self(from_host_event: bool = false) -> void:
 		return
 	if not from_host_event and not can_use_admin():
 		return
-	try_revive_player()
+	try_revive_player(from_host_event)
 
 
 func admin_skip_rooms(count: int) -> void:
@@ -1245,10 +1254,9 @@ func cycle_mobile_mode() -> void:
 
 
 func _on_net_session_synced(seed_val: int, room_idx: int, start_room_idx: int = 0) -> void:
-	if not net.is_host:
+	if not net.is_host and (room_mgr.world_seed != seed_val or state == State.MENU or room_mgr.highest_opened < start_room_idx):
 		for modifier in active_modifiers:
 			active_modifiers[modifier] = bool(net.session_modifiers.get(modifier, false))
-		active_modifiers["admin_panel"] = false
 		admin_ctrl.reset_all(player_col, true)
 		ui_mgr.open_admin_panel(false)
 		ui_mgr.update_menu_modifiers_ui()
@@ -1355,15 +1363,17 @@ func _on_remote_entity_event(msg: Dictionary) -> void:
 				room_mgr.restore_power()
 		return
 	if kind == "admin_grant":
-		if not from_host or not bool(active_modifiers.get("admin_panel", false)):
+		if not from_host or msg.get("seed", room_mgr.world_seed) != room_mgr.world_seed:
 			return
+		active_modifiers["admin_panel"] = true
 		admin_ctrl.granted_by_host = true
+		ui_mgr.update_admin_buttons_ui()
 		run_used_admin = true
 		ui_mgr.update_pause_modifiers_ui()
 		ui_mgr.show_toast(RoomsI18n.t("toast_admin_granted"), 3.0)
 		return
 	if kind == "admin_revive":
-		if not from_host:
+		if not from_host or msg.get("seed", room_mgr.world_seed) != room_mgr.world_seed:
 			return
 		admin_revive_self(true)
 		return
@@ -1502,6 +1512,16 @@ func _process(delta: float) -> void:
 	forecast_phone.tick(delta)
 
 
+func _held_item() -> String:
+	if not item_transfer.outgoing.is_empty():
+		return String(item_transfer.outgoing.get("item", ""))
+	if forecast_phone.elapsed >= 0.0:
+		return "forecast_phone"
+	if (terminal.elapsed >= 0.0 and terminal.elapsed < terminal.DROP_TIME) or (terminal.slot >= 0 and not player_ctrl.is_action_locked()):
+		return "terminal_cross"
+	return ""
+
+
 func _sync_net_local_state() -> void:
 	if not net.is_online():
 		return
@@ -1523,6 +1543,7 @@ func _sync_net_local_state() -> void:
 		"gum": player_ctrl.has_gummy,
 		"insp": (player_ctrl.battery_inspect_timer > 0.0),
 		"inj": player_ctrl.injection_time,
+		"held": _held_item(),
 		"rl": player_ctrl.reload_elapsed,
 		"pu": player_ctrl.pickup_hand_timer,
 		"dh": (player_ctrl.door_hand_timer > 0.0),
@@ -1817,7 +1838,7 @@ func _input(event: InputEvent) -> void:
 				var dt_ms := Time.get_ticks_msec() - _tap_start_time_ms
 				var dist_px := te.position.distance_to(_tap_start_pos)
 				_tap_touch_id = -1
-				if not te.canceled and dt_ms <= 300 and dist_px <= 20.0 and not player_ctrl.is_hiding and not _point_hits_mobile_btn(te.position):
+				if not te.canceled and dt_ms <= 370 and dist_px <= 34.0 and not player_ctrl.is_hiding and not _point_hits_mobile_btn(te.position):
 					if not item_transfer.accept():
 						interact_ctrl.try_tap_world_interact(te.position, ui_mgr.reticle_screen_pos)
 			if te.index == _joy_touch_id:

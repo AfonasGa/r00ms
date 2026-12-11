@@ -25,6 +25,38 @@ var _torso_rest := Vector3(0.0, 2.0, 0.0)
 
 var arm_r_attach: BoneAttachment3D = null
 var spot_light: SpotLight3D = null
+var _held_item := ""
+var _props := {}
+
+
+func set_held_item(item: String) -> void:
+	if item == _held_item or not is_instance_valid(held_syringe):
+		return
+	if _props.has(_held_item):
+		_props[_held_item].hide()
+	_held_item = item if item in RoomScene.CONSUMABLES else ""
+	if _held_item.is_empty() or item == "adrenaline":
+		return
+	if not _props.has(item):
+		var prop: Node3D
+		if item == "terminal_cross":
+			prop = preload("res://scripts/systems/terminal_cross.gd").make_device()
+			prop.get_node("Display").text = "destroy --f"
+		elif item == "forecast_phone":
+			prop = preload("res://assets/models/items/forecast_phone.glb").instantiate()
+			prop.scale = Vector3.ONE * 0.15
+			var lid := prop.find_child("Lid hinge", true, false) as Node3D
+			if lid != null:
+				lid.rotation.x = -2.35
+		else:
+			return
+		held_syringe.get_parent().add_child(prop)
+		prop.position = Vector3(0, 0.11, -0.06)
+		prop.rotation.y = PI
+		_props[item] = prop
+	_props[item].show()
+
+
 var held_flash: Node3D = null
 var held_gummy: Node3D = null
 var held_battery: Node3D = null
@@ -111,7 +143,7 @@ func _build_gameplay_attachments(_assets: RoomAssets, _bulb_on_mat: Material, _g
 	var held := Node3D.new()
 	held.name = "HeldTool"
 	# Hand tip is at -Y along ArmR in bone space; rotate by -PI*0.5 around X to point local -Z forward along the arm
-	held.position = Vector3(0.0, -1.72, 0.12) if arm_r_attach != null else Vector3(0.42, 1.05, -0.35)
+	held.position = Vector3(0.0, -2.04, 0.30) if arm_r_attach != null else Vector3(0.42, 1.05, -0.35)
 	held.rotation = Vector3(-PI * 0.5, 0.0, 0.0) if arm_r_attach != null else Vector3.ZERO
 	held.scale = Vector3.ONE * inv_sc
 	attach_parent.add_child(held)
@@ -138,7 +170,7 @@ func _build_gameplay_attachments(_assets: RoomAssets, _bulb_on_mat: Material, _g
 		arm_l_attach.bone_name = "ArmL"
 		skeleton.add_child(arm_l_attach)
 		arm_l_attach.add_child(support)
-		support.position = Vector3(0, -1.72, 0.12)
+		support.position = Vector3(0, -2.04, 0.30)
 		support.rotation.x = -PI * 0.5
 		support.scale = Vector3.ONE / DUMMI_SCALE
 	else:
@@ -200,7 +232,7 @@ func update_pose(
 		var inserting := (reload >= PlayerController.RELOAD_FIRST_INSERT and reload < PlayerController.RELOAD_FIRST_INSERT + 0.50) or (reload >= PlayerController.RELOAD_SECOND_INSERT and reload < PlayerController.RELOAD_SECOND_INSERT + 0.50)
 		held_battery.visible = is_inspecting or inserting
 	if is_instance_valid(held_syringe):
-		held_syringe.visible = injecting
+		held_syringe.visible = injecting or _held_item == "adrenaline"
 		if injecting and held_syringe_plunger != null:
 			var elapsed := PlayerController.INJECTION_DURATION - injection
 			held_syringe_plunger.position = held_plunger_rest + Vector3.RIGHT * (1.72 * smoothstep(0.50, 0.72, elapsed))
@@ -254,6 +286,9 @@ func update_pose(
 		arm_l_rx = lerpf(arm_l_rx, -1.78 + 0.38 * smoothstep(0.38, 0.58, elapsed), reach)
 		arm_l_ry = -0.42 * reach
 		arm_l_rz = -0.49 * reach
+	elif not _held_item.is_empty():
+		arm_l_rx = -1.42
+		arm_l_ry = -0.18
 	elif reloading or is_inspecting:
 		arm_l_rx = -1.52
 		arm_l_ry = -0.48
